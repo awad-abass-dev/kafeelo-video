@@ -7,6 +7,8 @@ const req = process.env.REQUEST_TEXT || '';
 const minutes = Number(process.env.MINUTES || 3);
 const voice = process.env.VOICE || 'eg';
 const provider = process.env.PLAN_PROVIDER || 'stub';
+// The bot handle is fixed, not model output: a wrong handle on screen sends customers nowhere.
+const HANDLE = process.env.BOT_HANDLE || '@Kafeeelo_bot';
 // The stub writes placeholder text. It may only ever produce a plumbing test, so it refuses to run
 // for anything that is not a smoke row: a customer must never receive "النقطة الأولى".
 if (provider === 'stub' && process.env.ALLOW_STUB !== 'true') {
@@ -45,7 +47,7 @@ function stubPlan() {
   }
   // No handle in the placeholder: the real bot handle has to be confirmed before it is printed on
   // a customer's screen, and this stub must not invent one.
-  scenes.push({type: 'outro', text: 'تابعنا', sub: 'كافيلو', voice: 'تابعنا، وجرب كافيلو بنفسك. ابعتلنا رسالة واطلب فيديو عن أي حاجة.'});
+  scenes.push({type: 'outro', text: 'تابعنا', sub: HANDLE, voice: 'تابعنا، وجرب كافيلو بنفسك. ابعتلنا رسالة واطلب فيديو عن أي حاجة.'});
   return {title: topic, voice, gender: 'female', scenes};
 }
 
@@ -98,6 +100,9 @@ else {
   if (!plan) { console.error('model failed: ' + lastErr.message); process.exit(1); }
 }
 plan.voice = plan.voice || voice;
+// Whatever the planner wrote, the outro carries the real handle.
+const outro = [...(plan.scenes || [])].reverse().find((x) => x && x.type === 'outro');
+if (outro) outro.sub = HANDLE;
 const errs = validatePlan(plan, minutes);
 if (errs.length) { console.error('INVALID plan', errs); process.exit(2); }
 fs.writeFileSync('scenes.json', JSON.stringify(plan, null, 1));
