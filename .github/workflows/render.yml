@@ -1,9 +1,17 @@
 name: render
+# Real job: one render per video_jobs row. Triggered by the Kafeelo backend (repository_dispatch) or by hand.
 on:
   workflow_dispatch:
     inputs:
-      job_id: {description: 'video job id (no customer text here, repo is public)', required: true}
-concurrency: {group: render-${{ github.event.inputs.job_id }}}
+      job_id:
+        description: video job id (never customer text, this repo is public)
+        required: true
+  repository_dispatch:
+    types: [render]
+permissions:
+  contents: read
+concurrency:
+  group: render-${{ github.event.client_payload.job_id || github.event.inputs.job_id }}
 jobs:
   render:
     runs-on: ubuntu-latest
@@ -11,21 +19,38 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
-        with: {node-version: 22}
-      - run: npm ci
-      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg fonts-noto-core fonts-noto-ui-core && pip install edge-tts
-      - name: Fetch job (scene JSON by id, masked)
-        run: node job.mjs fetch "${{ github.event.inputs.job_id }}"
-        env: {DB_URL: '${{ secrets.DB_URL }}', DB_KEY: '${{ secrets.DB_KEY }}'}
-      - name: Build audio + frame plan
+        with:
+          node-version: 22
+      - name: Install ffmpeg, fonts and node deps
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg fonts-noto-core fonts-noto-ui-core
+          pip install --quiet edge-tts
+          npm ci
+      - name: Fetch job
+        env:
+          JOB_ID: ${{ github.event.client_payload.job_id || github.event.inputs.job_id }}
+          DB_URL: ${{ secrets.DB_URL }}
+          DB_KEY: ${{ secrets.DB_KEY }}
+        run: node job.mjs fetch "$JOB_ID"
+      - name: Build audio and frame plan
+        env:
+          TTS_PROVIDER: ${{ vars.TTS_PROVIDER }}
         run: node build.mjs scenes.json "$(cat minutes.txt)"
-        env: {TTS_PROVIDER: '${{ vars.TTS_PROVIDER || ''edge'' }}'}
       - name: Render 1080p
         run: npx remotion render index.jsx V out.mp4 --crf=28 --concurrency=4
-      - name: Send + finish (sendVideo, then credit deduct RPC; failure path = no deduct)
-        run: node job.mjs deliver "${{ github.event.inputs.job_id }}"
-        env: {DB_URL: '${{ secrets.DB_URL }}', DB_KEY: '${{ secrets.DB_KEY }}', TG_TOKEN: '${{ secrets.TG_TOKEN }}'}
-      - name: Mark failed + apologise
+      - name: Deliver and deduct credits
+        env:
+          JOB_ID: ${{ github.event.client_payload.job_id || github.event.inputs.job_id }}
+          DB_URL: ${{ secrets.DB_URL }}
+          DB_KEY: ${{ secrets.DB_KEY }}
+          TG_TOKEN: ${{ secrets.TG_TOKEN }}
+        run: node job.mjs deliver "$JOB_ID"
+      - name: Mark failed and apologise
         if: failure()
-        run: node job.mjs fail "${{ github.event.inputs.job_id }}"
-        env: {DB_URL: '${{ secrets.DB_URL }}', DB_KEY: '${{ secrets.DB_KEY }}', TG_TOKEN: '${{ secrets.TG_TOKEN }}'}
+        env:
+          JOB_ID: ${{ github.event.client_payload.job_id || github.event.inputs.job_id }}
+          DB_URL: ${{ secrets.DB_URL }}
+          DB_KEY: ${{ secrets.DB_KEY }}
+          TG_TOKEN: ${{ secrets.TG_TOKEN }}
+        run: node job.mjs fail "$JOB_ID"

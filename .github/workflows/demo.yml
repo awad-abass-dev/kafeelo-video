@@ -1,10 +1,16 @@
 name: demo-render
-# Self-contained render: no database, no bot token. Used to measure a real Actions render.
+# Self-contained render: no database, no bot token. Measures a real render and publishes the clip.
 on:
   workflow_dispatch:
     inputs:
-      scenes: {description: 'scene json path in repo', required: false, default: 'test/brand.json'}
-      minutes: {description: 'requested minutes (sets the allowed scene count)', required: false, default: '1'}
+      scenes:
+        description: scene json path in repo
+        required: false
+        default: test/brand.json
+  repository_dispatch:
+    types: [demo]
+permissions:
+  contents: write
 jobs:
   render:
     runs-on: ubuntu-latest
@@ -12,15 +18,37 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
-        with: {node-version: 22}
-      - run: npm ci
-      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg fonts-noto-core fonts-noto-ui-core && pip install --quiet edge-tts
-      - name: Build audio + frames
-        run: node build.mjs "${{ github.event.inputs.scenes }}" "${{ github.event.inputs.minutes }}"
-        env: {TTS_PROVIDER: 'edge'}
-      - name: Render 1080x1080
+        with:
+          node-version: 22
+      - name: Start clock
+        run: echo "T0=$(date -u +%s)" >> "$GITHUB_ENV"
+      - name: Install ffmpeg, fonts and node deps
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg fonts-noto-core fonts-noto-ui-core
+          pip install --quiet edge-tts
+          npm ci
+      - name: Build audio and frame plan
+        env:
+          TTS_PROVIDER: edge
+          SCENES: ${{ github.event.inputs.scenes }}
+        run: |
+          node build.mjs "${SCENES:-test/brand.json}" 1
+      - name: Render
         run: npx remotion render brand.jsx Brand out.mp4 --crf=26 --concurrency=4
-      - name: Probe
-        run: ffprobe -v error -show_entries stream=codec_name,width,height,duration -show_entries format=size -of default=nw=1 out.mp4
-      - uses: actions/upload-artifact@v4
-        with: {name: demo-clip, path: out.mp4}
+      - name: Report and publish
+        run: |
+          T1=$(date -u +%s)
+          DUR=$(ffprobe -v error -show_entries format=duration -of csv=p=0 out.mp4)
+          RES=$(ffprobe -v error -select_streams v:0 -show_entries stream=width,height -of csv=p=0:s=x out.mp4)
+          BYTES=$(stat -c %s out.mp4)
+          FRAMES=$(node -e "console.log(require('./plan.json').scenes.reduce((a,s)=>a+s.frames,0))")
+          echo "render seconds: $((T1-T0)), duration: $DUR, resolution: $RES, bytes: $BYTES"
+          printf '{"render_seconds":%s,"video_seconds":%s,"resolution":"%s","bytes":%s,"frames":%s,"runner":"%s","run_id":"%s","at":"%s"}\n' \
+            "$((T1-T0))" "$DUR" "$RES" "$BYTES" "$FRAMES" "$RUNNER_NAME" "$GITHUB_RUN_ID" "$(date -u +%FT%TZ)" > render-report.json
+          git config user.email "actions@users.noreply.github.com"
+          git config user.name "kafeelo-render"
+          git checkout -B renders
+          git add -f out.mp4 render-report.json
+          git commit -m "demo render $GITHUB_RUN_ID"
+          git push -f origin renders
