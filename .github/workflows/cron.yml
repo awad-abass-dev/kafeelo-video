@@ -1,0 +1,48 @@
+# Reminder runner. Vercel Hobby allows one cron a day (vercel.json), which made a reminder land up to
+# 24 hours late. This hits the same endpoint every five minutes; the daily Vercel cron stays as the
+# backstop, so nothing is lost if this workflow is paused or delayed.
+#
+# Cost: scheduled runs on a PRIVATE repository are billed at a minute each - about 8,600 minutes a
+# month at this cadence, against 2,000 free. From a public repository the same file is free, so put it
+# wherever the minutes are. GitHub also delays scheduled runs under load; five minutes can become ten.
+#
+# Repo settings this needs: secret CRON_SECRET (the same value set on Vercel), and optionally a
+# variable SITE_URL (defaults to the live site below).
+name: cron
+
+on:
+  schedule:
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: cron
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  tick:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Wake the reminder runner
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+          SITE_URL: ${{ vars.SITE_URL }}
+        run: |
+          set -eu
+          site="${SITE_URL:-https://sanad-gilt-nine.vercel.app}"
+          if [ -z "${CRON_SECRET:-}" ]; then
+            echo "::error::CRON_SECRET is not set on this repository"
+            exit 1
+          fi
+          code=$(curl -sS -m 40 -o /tmp/cron.json -w '%{http_code}' -X POST "$site/api/cron" \
+            -H "Authorization: Bearer $CRON_SECRET" || echo 000)
+          echo "HTTP $code"
+          cat /tmp/cron.json || true
+          if [ "$code" != "200" ]; then
+            echo "::error::cron endpoint returned $code"
+            exit 1
+          fi
