@@ -102,6 +102,7 @@ jobs:
           WHATSAPP_PHONE_ID: ${{ secrets.WHATSAPP_PHONE_ID }}
           SITE_HOOK_URL: ${{ vars.SITE_HOOK_URL }}
           SITE_HOOK_KEY: ${{ secrets.SITE_HOOK_KEY }}
+          SITE_DELIVER_URL: ${{ vars.SITE_DELIVER_URL }}
         run: |
           echo deliver > stage.txt
           node job.mjs deliver "$JOB_ID"
