@@ -12,6 +12,11 @@ const TG_API = process.env.TG_API_BASE || 'https://api.telegram.org';
 const WA_TOKEN = process.env.WHATSAPP_TOKEN || '';
 const WA_PHONE_ID = process.env.WHATSAPP_PHONE_ID || '';
 const GRAPH = process.env.GRAPH_BASE || 'https://graph.facebook.com/v20.0';
+// Refunds belong to the site: it holds the server credentials and the ledger. The worker only
+// reports the outcome of a job it was given. Both are empty until that endpoint exists, and then
+// the report is the only change needed here.
+const SITE_HOOK_URL = process.env.SITE_HOOK_URL || '';
+const SITE_HOOK_KEY = process.env.SITE_HOOK_KEY || '';
 
 // A missing secret must name itself, not surface as a vague failure three steps later.
 const REQUIRED = {
@@ -64,6 +69,24 @@ async function rpc(fn, args) {
     throw new Error(String(msg).slice(0, 200));
   }
   return data;
+}
+
+// One POST per job outcome. No chat id, no phone, no text: the site already holds the row.
+// A hook failure is logged and never fails the job, because the customer already has the video.
+async function reportOutcome(payload) {
+  if (!SITE_HOOK_URL || !SITE_HOOK_KEY) { console.log('site hook not configured; outcome not reported'); return; }
+  try {
+    const r = await fetch(SITE_HOOK_URL, {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json', 'x-video-hook': SITE_HOOK_KEY},
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!r.ok) throw new Error('hook ' + r.status);
+    console.log(`site hook: ${payload.outcome} reported`);
+  } catch (e) {
+    console.error(`site hook failed: ${e.message}`);
+  }
 }
 
 const readJson = (p) => { try { return JSON.parse(fs.readFileSync(p, 'utf8')); } catch { return null; } };
@@ -202,6 +225,7 @@ async function deliver(id) {
 
   await rpc('ya_video_done', {p_key: WORKER_KEY, p_id: id, p_message_id: receipt.message_id});
   console.log(`delivered on ${meta.platform}, message id ${receipt.message_id}`);
+  await reportOutcome({job_id: id, outcome: 'delivered', stage: 'done', platform: meta.platform, minutes: meta.minutes});
 }
 
 const MESSAGES = {
@@ -247,6 +271,10 @@ async function fail(id) {
   stage = Object.hasOwn(MESSAGES, stage) ? stage : 'default';
 
   await rpc('ya_video_fail', {p_key: WORKER_KEY, p_id: id, p_stage: stage});
+  // Every stage except unauthorized means the customer was charged at request time and got
+  // nothing, so the site has a refund to make. It reads the stage and decides.
+  await reportOutcome({job_id: id, outcome: 'failed', stage, platform: meta ? meta.platform : null,
+    minutes: meta ? meta.minutes : null});
   if (refused) { console.log(`job ${id} refused, no notice sent`); return; }
   if (!meta || !meta.chat) { console.error('customer not notified: no destination'); return; }
   try { await notifyCustomer(meta, MESSAGES[stage]); }

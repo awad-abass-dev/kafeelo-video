@@ -11,7 +11,8 @@ sends the file back on the same channel. No manual step.
    with no balance is refused while the render costs nothing. This worker never charges.
 2. `.github/workflows/render.yml` starts, fetches the row, renders 1080p, sends the file on
    Telegram or WhatsApp, and closes the row.
-3. On any failure the workflow tells the customer in their own channel and marks the row failed.
+3. On any failure the workflow tells the customer in their own channel, marks the row failed, and
+   reports the outcome to the site, which owns the refund (see `integration/kafeelo/PATCH.md`).
 
 ## Files
 
@@ -45,6 +46,11 @@ any value. The workflow runs it first, so a missing secret fails in seconds and 
 
 This repo is public: never put customer text in a workflow input or a log line.
 
+## Where to start reading
+
+`docs/HANDOFF.md` holds the goal, the constraints, the live facts, every RPC call with its exact
+parameters, the decisions already made, and the smoke test that needs no charge.
+
 ## Credits
 
 The webhook charges with `ya_spend(p_server, p_phone, p_action, p_model, p_channel, p_ref)` and
@@ -54,6 +60,10 @@ treats `charged > 0` as the only success. An inactive or missing `ya_actions` ro
 
 The request check is deterministic and needs an ask or a subject, not just the word "فيديو": a
 passing mention must never cost a customer credits.
+
+The price is flat, not per minute: one `ya_actions` row, code `video`, 25 credits per video inside
+the 1 to 10 minute cap. That row is inactive until the price is published, and while it is inactive
+every request is refused as `billing` by design, because nothing may be charged at 0.
 
 ## Measured
 

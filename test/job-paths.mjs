@@ -40,6 +40,11 @@ const server = http.createServer(async (req, res) => {
     state.messages.push(body.toString());
     return json({ok: true, result: {message_id: 4243}});
   }
+  if (p === '/hook') {
+    state.hooks.push({body: JSON.parse(body.toString() || '{}'), key: req.headers['x-video-hook']});
+    if (state.hookDown) return json({error: 'down'}, 500);
+    return json({ok: true});
+  }
   if (p.endsWith('/media')) {
     state.uploads++;
     return json({id: 'media-abc'});
@@ -60,6 +65,7 @@ function setup(over = {}) {
     job: {id: 'j1', session: 'tg:555', platform: 'telegram', chat: '555', minutes: 1, voice: 'eg',
       status: 'queued', scenes: {title: 't', voice: 'eg', scenes: []}, message_id: null},
     calls: [], videos: 0, uploads: 0, messages: [], waMessages: [], done: null, failed: null,
+    hooks: [], hookDown: false,
     gate: {allowed: true, reason: 'ok'}, charges: [], ...over,
   };
   const dir = mkdtempSync(path.join(tmpdir(), 'job-test-'));
@@ -199,7 +205,48 @@ try {
   assert.equal(r.code, 0, r.output);
   passed++;
 
-  console.log(`PASS ${passed} groups: fetch, telegram deliver, post-delivery suppression, missing plan, whatsapp deliver, rejected send, stage messages, refused chat, allowed chat, named missing secret, preflight`);
+  // 12. A delivery reports exactly one 'delivered' outcome to the site, with the shared key and
+  //     nothing about the customer in the body.
+  d = setup();
+  await run(d, 'fetch');
+  r = await run(d, 'deliver', {SITE_HOOK_URL: base + '/hook', SITE_HOOK_KEY: 'hk'});
+  assert.equal(r.code, 0, r.output);
+  assert.equal(state.hooks.length, 1, r.output);
+  assert.equal(state.hooks[0].key, 'hk');
+  assert.equal(state.hooks[0].body.outcome, 'delivered');
+  assert.equal(state.hooks[0].body.job_id, 'j1');
+  assert.ok(!JSON.stringify(state.hooks[0].body).includes('555'), 'no chat id in the hook body');
+  passed++;
+
+  // 13. A failure after the charge reports 'failed' with the stage, so the site can refund.
+  d = setup();
+  await run(d, 'fetch');
+  r = await run(d, 'fail', {STAGE: 'render', SITE_HOOK_URL: base + '/hook', SITE_HOOK_KEY: 'hk'});
+  assert.equal(r.code, 0, r.output);
+  assert.equal(state.hooks.length, 1);
+  assert.equal(state.hooks[0].body.outcome, 'failed');
+  assert.equal(state.hooks[0].body.stage, 'render');
+  passed++;
+
+  // 14. A site hook that is down never fails a job the customer already received.
+  d = setup({hookDown: true});
+  await run(d, 'fetch');
+  r = await run(d, 'deliver', {SITE_HOOK_URL: base + '/hook', SITE_HOOK_KEY: 'hk'});
+  assert.equal(r.code, 0, r.output);
+  assert.equal(state.done.p_message_id, '4242');
+  assert.ok(/site hook failed/.test(r.output), r.output);
+  passed++;
+
+  // 15. With no hook configured, nothing is posted and the job still succeeds.
+  d = setup();
+  await run(d, 'fetch');
+  r = await run(d, 'deliver');
+  assert.equal(r.code, 0, r.output);
+  assert.equal(state.hooks.length, 0);
+  assert.ok(/site hook not configured/.test(r.output), r.output);
+  passed++;
+
+  console.log(`PASS ${passed} groups: fetch, telegram deliver, post-delivery suppression, missing plan, whatsapp deliver, rejected send, stage messages, refused chat, allowed chat, named missing secret, preflight, site hook delivered, site hook failed, hook down, hook off`);
 } finally {
   server.close();
   for (const dir of dirs) rmSync(dir, {recursive: true, force: true});

@@ -97,10 +97,48 @@ Same import path, inserted after `if (!text) return;` and before the `// Model f
   `account.ledger`, and `ya_spend` writes the movement. A video is a `usage` movement with the
   video row id as its ref.
 
-## Open items
-1. **Refund on failure.** The charge happens before the render, so a render that fails leaves the
-   customer charged. Nothing in the repo exposes a server-gated refund. Until one exists, a failed
-   render needs a manual credit adjustment, or a `ya_spend` reversal function.
-2. **Is 25 credits per request or per minute?** `ya_spend` charges one `ya_actions.credits` value
-   per call, so a per-minute price needs either one action code per duration or a loop of calls.
-   The code uses a single action code (`VIDEO_ACTION`, default `video`) until that is settled.
+## The price
+
+Flat, not per minute: one `ya_actions` row, code `video`, 25 credits, charged once per video
+whatever its length, inside the 1 to 10 minute cap. Per-minute tiers can come later, once a few
+videos have run and there is evidence of what one is worth. The row was created **inactive** on
+purpose, because activating it publishes the price on the pricing page.
+
+Consequence, so nobody debugs the wrong thing: while that row is inactive `ya_spend` charges 0, and
+the webhook refuses every request as `billing` by design. That is the guard working, not a bug. To
+prove the pipeline before the price is published, create a row directly and dispatch it (see
+`docs/HANDOFF.md`), which exercises render and delivery without touching the price.
+
+## Site endpoint: refunds for a charged render that failed
+
+The worker cannot refund: it has no server credential and no ledger write. It reports the outcome
+and the site decides. Two env vars on the worker repo switch it on (`SITE_HOOK_URL`,
+`SITE_HOOK_KEY`); until both are set the worker logs "site hook not configured" and nothing else
+changes.
+
+Request, exactly as `job.mjs` sends it:
+
+    POST <SITE_HOOK_URL>
+    content-type: application/json
+    x-video-hook: <SITE_HOOK_KEY>
+
+    {"job_id": "<uuid>", "outcome": "delivered" | "failed", "stage": "<stage>",
+     "platform": "telegram" | "whatsapp", "minutes": 3}
+
+`stage` is `done` on a delivery, or the failure stage: `plan`, `tts`, `render`, `deliver`,
+`dispatch`, `default`, `unauthorized`, `credit`, `billing`. The body carries no chat id, no phone
+and no text; the site already holds the row.
+
+Refund rule, in the site: refund when `outcome` is `failed` and `stage` is not one of
+`unauthorized`, `credit`, `billing`. Those three mean no charge was taken. Every other stage means
+the request-time charge stands and the customer got nothing.
+
+Requirements on the site side:
+- Authenticate with `x-video-hook` against a value in the site's env, and reject without it.
+- Idempotent by `job_id`: the worker retries a failed job, so the same outcome can arrive twice. A
+  refund is written only if no `adjustment` movement already exists for that ref.
+- Write the refund as `ya_credit` with a positive delta and kind `adjustment`, with the ref set to
+  the `job_id`, so the movement pairs with the `usage` movement the charge wrote.
+- Read the charged amount from the ledger for that ref, never from the request body.
+- Answer 200 with `{ok:true}`, or 409 when it was already processed. Any other status makes the
+  worker log the failure and carry on; the customer's delivery is never undone by a hook error.
