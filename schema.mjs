@@ -22,5 +22,12 @@ export function validatePlan(p, minutes){
     if(!str(s.voice,600)) errs.push(`${w}: voice missing/too long (max 600)`);
     for(const k of Object.keys(s)) if(!['type','text','sub','items','voice'].includes(k)) errs.push(`${w}: unknown key ${k}`);
   });
+  // How long the finished video actually runs. Measured on row 807e7377: 2,663 characters of
+  // Egyptian Arabic came back as 228 s of speech, about 700 characters per spoken minute. A plan
+  // whose total spoken text misses that budget by more than 30% is a video of the wrong length,
+  // whatever its scene count says. 2 min => 1,120 to 1,820 characters.
+  const spoken = p.scenes.reduce((n, s) => n + (typeof s.voice === 'string' ? s.voice.trim().length : 0), 0);
+  const lo = Math.round(minutes * 700 * 0.8), hi = Math.round(minutes * 700 * 1.3);
+  if (spoken < lo || spoken > hi) errs.push(`total voice ${spoken} chars outside ${lo}-${hi} for ${minutes} min`);
   return errs;
 }

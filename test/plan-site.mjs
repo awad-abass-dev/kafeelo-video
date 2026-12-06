@@ -12,13 +12,16 @@ const root = path.resolve('.');
 let mode = 'ok';
 let seen = null;
 
+// Sized like a real 2-minute plan: about 700 spoken characters per minute, so the total-speech
+// rule in schema.mjs accepts it. Each line is the same phrase twice, roughly 180 characters.
+const LINE = 'المية سر الحياة وكل ما تشربها بانتظام جسمك بيستفيد بطرق كتير، وده اللي بنشرحه في الفيديو ده بالتفصيل. ';
 const plan = {
   title: 'اختبار فيديو كفيلو', voice: 'eg', gender: 'female',
   scenes: Array.from({length: 8}, (_, i) => (i === 0
-    ? {type: 'title', text: 'القهوة', sub: 'كافيلو', voice: 'أهلاً بيك.'}
+    ? {type: 'title', text: 'القهوة', sub: 'كافيلو', voice: LINE + LINE}
     : i === 7
-      ? {type: 'outro', text: 'تابعنا', sub: 'whatever the model wrote', voice: 'تابعنا.'}
-      : {type: 'stat', text: 'خطوة', sub: 'بتفرق', voice: 'كلام.'})),
+      ? {type: 'outro', text: 'تابعنا', sub: 'whatever the model wrote', voice: LINE + LINE}
+      : {type: 'stat', text: 'خطوة', sub: 'بتفرق', voice: LINE + LINE})),
 };
 
 const server = http.createServer(async (req, res) => {

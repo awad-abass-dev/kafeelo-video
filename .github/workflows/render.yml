@@ -100,7 +100,7 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           WHATSAPP_TOKEN: ${{ secrets.WHATSAPP_TOKEN }}
           WHATSAPP_PHONE_ID: ${{ secrets.WHATSAPP_PHONE_ID }}
-          SITE_HOOK_URL: ${{ vars.SITE_HOOK_URL }}
+          SITE_HOOK_URL: ${{ vars.SITE_HOOK_URL || 'https://sanad-gilt-nine.vercel.app/api/video/hook' }}
           SITE_HOOK_KEY: ${{ secrets.SITE_HOOK_KEY }}
           SITE_DELIVER_URL: ${{ vars.SITE_DELIVER_URL || 'https://sanad-gilt-nine.vercel.app/api/video/deliver' }}
         run: |
@@ -116,6 +116,6 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           WHATSAPP_TOKEN: ${{ secrets.WHATSAPP_TOKEN }}
           WHATSAPP_PHONE_ID: ${{ secrets.WHATSAPP_PHONE_ID }}
-          SITE_HOOK_URL: ${{ vars.SITE_HOOK_URL }}
+          SITE_HOOK_URL: ${{ vars.SITE_HOOK_URL || 'https://sanad-gilt-nine.vercel.app/api/video/hook' }}
           SITE_HOOK_KEY: ${{ secrets.SITE_HOOK_KEY }}
         run: node job.mjs fail "$JOB_ID"

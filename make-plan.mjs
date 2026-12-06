@@ -26,6 +26,14 @@ const prompt = fs.readFileSync('prompt.md', 'utf8')
 // The stub is for plumbing, never for a customer video. It still has to respect the row's length:
 // about four scenes per minute, with voice lines long enough to fill them. A fixed four scenes made
 // a two minute request come out nineteen seconds long.
+function padTo(text, target) {
+  let v = text;
+  while (v.length < target) v += ' ' + text;
+  if (v.length <= target + 60) return v;
+  const cut = v.lastIndexOf(' ', target);
+  return v.slice(0, cut > 0 ? cut : target);
+}
+
 function stubPlan() {
   const topic = req.slice(0, 40) || 'موضوع';
   const count = Math.max(3, Math.min(40, Math.round(minutes * 4)));
@@ -49,6 +57,10 @@ function stubPlan() {
   // No handle in the placeholder: the real bot handle has to be confirmed before it is printed on
   // a customer's screen, and this stub must not invent one.
   scenes.push({type: 'outro', text: 'تابعنا', sub: HANDLE, voice: 'تابعنا، وجرب كافيلو بنفسك. ابعتلنا رسالة واطلب فيديو عن أي حاجة.'});
+  // Keep the placeholder inside the same spoken-length budget a real plan has to meet, so a smoke
+  // row exercises the validator the way a customer row does.
+  const per = Math.round(minutes * 700 / scenes.length);
+  scenes.forEach((s, i) => { s.voice = padTo(s.voice || lines[i % lines.length], per); });
   return {title: topic, voice, gender: 'female', scenes};
 }
 
