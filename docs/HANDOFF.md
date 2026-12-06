@@ -86,6 +86,7 @@ the chat id as `p_phone` on Telegram would charge nothing and look like a succes
 | `test/job-paths.mjs` | 15 offline groups: every job path plus the site hook |
 | `test/credit-paths.mjs` | 9 groups: the charge path, including the ok-but-charged-zero trap |
 | `test/request-parse.mjs` | 15 cases: phrasings that start a video, mentions that must not |
+| `scripts/smoke.mjs` | one-command pipeline smoke test: creates a row, dispatches it, never charges |
 
 Run all three tests with `node test/job-paths.mjs && node test/credit-paths.mjs && node test/request-parse.mjs`.
 They need no network, no key and no customer.
@@ -133,6 +134,13 @@ until that row is active. To prove the pipeline without touching the price, crea
 and dispatch it yourself (below). The charge is the only hop that needs the row active.
 
 ## Smoke test, no charge, no price change
+
+`scripts/smoke.mjs` does steps 1 and 2 below in one command:
+
+    SB_KEY=<publishable key> GITHUB_TOKEN=<contents:write token> \
+      node scripts/smoke.mjs --chat <chat id> --topic "القهوة" --minutes 1
+
+Add `--dry-run` to see the two requests without sending them. The same steps by hand:
 
 1. Create a row with the anon key:
    POST `https://feiedpycjfeoczvqwoal.supabase.co/rest/v1/rpc/ya_video_new` with

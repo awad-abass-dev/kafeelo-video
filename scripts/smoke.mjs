@@ -1,0 +1,82 @@
+// One smoke test of the whole pipeline, without charging anyone and without touching the price.
+//
+// It creates a ya_video row with the site's public key, then dispatches the render workflow with a
+// Contents: write GitHub token. The row is never charged, because ya_spend is only called by the
+// bot webhook, and this script does not go through the webhook.
+//
+//   node scripts/smoke.mjs --chat 201130030712 --platform whatsapp --topic "القهوة" [--minutes 1] [--dry-run]
+//
+// Needs SB_KEY (public key is fine), GITHUB_TOKEN, VIDEO_REPO (optional). Prints the row id and the
+// run URL, and nothing else. --dry-run prints the two requests instead of sending them.
+const SB_URL = process.env.SB_URL || 'https://feiedpycjfeoczvqwoal.supabase.co';
+const SB_KEY = process.env.SB_KEY || '';
+const REPO = process.env.VIDEO_REPO || 'awad-abass-dev/kafeelo-video';
+const TOKEN = process.env.GITHUB_TOKEN || '';
+
+const args = process.argv.slice(2);
+const flag = (name, dflt) => {
+  const i = args.indexOf('--' + name);
+  return i >= 0 && args[i + 1] && !args[i + 1].startsWith('--') ? args[i + 1] : dflt;
+};
+const dry = args.includes('--dry-run');
+
+const chat = flag('chat', '');
+const platform = flag('platform', 'whatsapp');
+const topic = flag('topic', '');
+const minutes = Number(flag('minutes', '1'));
+const voice = flag('voice', 'eg');
+
+if (!chat || !topic) {
+  console.error('usage: node scripts/smoke.mjs --chat <id> --topic <subject> [--platform whatsapp|telegram] [--minutes 1] [--voice eg|sd] [--dry-run]');
+  process.exit(64);
+}
+if (!dry && !SB_KEY) { console.error('missing SB_KEY'); process.exit(78); }
+if (!dry && !TOKEN) { console.error('missing GITHUB_TOKEN (Contents: write on the render repo)'); process.exit(78); }
+
+const newRow = {
+  url: `${SB_URL}/rest/v1/rpc/ya_video_new`,
+  body: {
+    p_session: `smoke:${Date.now()}`,
+    p_platform: platform,
+    p_chat: String(chat),
+    p_topic: topic,
+    p_minutes: Math.max(1, Math.min(10, minutes || 1)),
+    p_voice: voice === 'sd' ? 'sd' : 'eg',
+  },
+};
+
+if (dry) {
+  console.log(JSON.stringify({create: newRow, dispatch: {repo: REPO, event_type: 'render', client_payload: {job_id: '<row id>'}}}, null, 2));
+  process.exit(0);
+}
+
+const r = await fetch(newRow.url, {
+  method: 'POST',
+  headers: {apikey: SB_KEY, Authorization: `Bearer ${SB_KEY}`, 'Content-Type': 'application/json'},
+  body: JSON.stringify(newRow.body),
+  signal: AbortSignal.timeout(20000),
+});
+const text = await r.text();
+if (!r.ok) {
+  // The row function refuses with 'busy' when that chat already has a job in flight, and 'limit'
+  // after three in a day. Both are answers, not crashes.
+  console.error(`ya_video_new ${r.status}: ${text.slice(0, 200)}`);
+  process.exit(1);
+}
+const row = (Array.isArray(JSON.parse(text)) ? JSON.parse(text)[0] : JSON.parse(text)) || {};
+if (!row.id) { console.error('ya_video_new returned no id: ' + text.slice(0, 200)); process.exit(1); }
+console.log(`row ${row.id} queued, ${row.minutes} min`);
+
+const d = await fetch(`https://api.github.com/repos/${REPO}/dispatches`, {
+  method: 'POST',
+  headers: {Authorization: `Bearer ${TOKEN}`, Accept: 'application/vnd.github+json', 'Content-Type': 'application/json'},
+  body: JSON.stringify({event_type: 'render', client_payload: {job_id: row.id}}),
+  signal: AbortSignal.timeout(20000),
+});
+if (d.status !== 204) {
+  console.error(`dispatch ${d.status}. The row is queued and will block that chat until it is closed: ` +
+    `call ya_video_fail with the worker key and this id.`);
+  process.exit(1);
+}
+console.log(`dispatched. runs: https://github.com/${REPO}/actions`);
+console.log(`watch the row: status should reach done. If it fails, stage says where.`);
