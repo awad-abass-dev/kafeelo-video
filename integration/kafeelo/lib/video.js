@@ -5,6 +5,10 @@ import { sbRpc } from './sb.js';
 import { spendForVideo } from './credit.js';
 
 const VID_RX = /(فيديو|فيديوهات|فيديوها|موشن\s*جرافيك|موشن جرافيك|ريلز|ريل|video|motion graphic)/i;
+// A passing mention of a video is not a request, and a wrong match here costs the customer
+// credits. So the word alone is not enough: there has to be an ask, or a subject ("فيديو عن").
+const ASK_RX = /(اعمل|أعمل|اعملي|اعمله|اعملولي|عايز|عاوز|محتاج|محتاجه|ابعت|ابعته|ابعتلي|سو[ّي]|اصنع|حضّر|حضر|جهّز|جهز|ممكن\s*تعمل|ممكن\s*تعملي|make|create|generate|need a video|want a video)/i;
+const SUBJECT_RX = /(فيديو|video|motion graphic|ريل)\s*(عن|على|about|for)/i;
 const DUR_RX = /(\d+)\s*(دقيق|دقايق|دقيقة|دقايق|دقيقه|دقيقتين|ثاني|ثواني|ثانية|ثانيه|sec|second|min|minute)/i;
 const AR_DIGITS = { '٠': '0', '١': '1', '٢': '2', '٣': '3', '٤': '4', '٥': '5', '٦': '6', '٧': '7', '٨': '8', '٩': '9' };
 
@@ -22,6 +26,7 @@ export function videoRequest(text) {
   if (!raw || raw.length > 1200) return null;
   if (!VID_RX.test(raw)) return null;
   const norm = toLatin(raw);
+  if (!ASK_RX.test(norm) && !SUBJECT_RX.test(norm)) return null;
   let minutes = 0;
   const m = DUR_RX.exec(norm);
   if (m) {

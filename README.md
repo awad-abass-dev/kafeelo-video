@@ -25,7 +25,8 @@ sends the file back on the same channel. No manual step.
 - `supabase/video-2026-12-06.sql` — the `ya_video` table and its five functions.
 - `integration/kafeelo/` — the drop-in `lib/video.js` and the exact patch for the bot webhooks.
 - `test/job-paths.mjs` — offline tests for every job path. `test/credit-paths.mjs` — the
-  charge-at-request path, including the ok-but-charged-zero trap. `test/*.json` — sample plans.
+  charge-at-request path, including the ok-but-charged-zero trap. `test/request-parse.mjs` — the
+  phrasings that start a video and the mentions that must not. `test/*.json` — sample plans.
 
 ## Secrets and variables
 
@@ -50,6 +51,9 @@ The webhook charges with `ya_spend(p_server, p_phone, p_action, p_model, p_chann
 treats `charged > 0` as the only success. An inactive or missing `ya_actions` row returns
 `ok: true` with `charged: 0`; the webhook closes the job as `billing` rather than render free.
 `p_ref` is the `ya_video` row id, so every usage movement traces back to one video.
+
+The request check is deterministic and needs an ask or a subject, not just the word "فيديو": a
+passing mention must never cost a customer credits.
 
 ## Measured
 

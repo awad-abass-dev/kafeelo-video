@@ -2,6 +2,19 @@
 
 Four changes. Nothing else in the repo moves, and nothing here touches the site.
 
+## Checklist, in order
+1. `ya_actions` row for the video action, `active = true`. Without it `ya_spend` returns ok:true
+   and charges nothing, and the webhook will refuse every request as `billing`. That refusal is
+   the correct behaviour, not a bug: it is what stops a free video.
+2. `ya_private` row `video_worker` (SQL in step 1 below). The value is in the user's vault as
+   "Kafeelo video worker key".
+3. GitHub secrets on `awad-abass-dev/kafeelo-video`: `SB_URL`, `SB_KEY`, `VIDEO_WORKER_KEY`,
+   `TELEGRAM_BOT_TOKEN`, `WHATSAPP_TOKEN`, `WHATSAPP_PHONE_ID`. The same `VIDEO_WORKER_KEY` goes
+   into the Vercel env for the webhook.
+4. Vercel envs for the site: `VIDEO_GITHUB_TOKEN`, `VIDEO_WORKER_KEY`, and optionally
+   `VIDEO_REPO`, `VIDEO_ACTION`, `VIDEO_MODEL`.
+5. Copy `lib/video.js` and `lib/credit.js`, then the two webhook hunks below.
+
 ## 1. Database (Supabase SQL editor, once)
 Run `supabase/video-2026-12-06.sql`. It only adds: the `ya_video` table and five functions.
 Then set the worker key, which the render worker uses instead of any personal credential:
@@ -24,7 +37,7 @@ only success signal, because an inactive `ya_actions` row returns ok:true and ch
 Import, next to the other lib imports:
 
     import { videoRequest, startVideo, videoQueuedText, videoBusyText, videoLimitText, videoFailText } from '../lib/video.js';
-import { creditText } from '../lib/credit.js';
+    import { creditText } from '../lib/credit.js';
 
 Insert after `if (!text) return;` and before `const t0 = Date.now();`:
 
@@ -79,12 +92,10 @@ Same import path, inserted after `if (!text) return;` and before the `// Model f
 - The charge is `ya_spend` at request time, before the render, so a customer with no balance is
   refused while it costs nothing. The row id is the `p_ref`, so a movement traces back to the video.
 - The cap in `ya_video_new` (one in flight, three a day) stays as a spam guard, not as a price.
-  The live product already has a real credit balance and a movement ledger: the account page
-  renders `account.balance` and `account.ledger` (each movement has kind, delta, created_at),
-  with kinds topup, subscription, plan, usage, trial and adjustment. A video should be a
-  `usage` movement, charged through the same path as everything else. That code is in the
-  deployed build and not in this repo, so the exact function signature has to be read from
-  the deployment before the cap is replaced.
+  The price is the `ya_actions` row, so changing the price is a row update, never a deploy.
+- The live product already has the ledger: the account page renders `account.balance` and
+  `account.ledger`, and `ya_spend` writes the movement. A video is a `usage` movement with the
+  video row id as its ref.
 
 ## Open items
 1. **Refund on failure.** The charge happens before the render, so a render that fails leaves the
