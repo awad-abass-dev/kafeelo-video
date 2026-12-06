@@ -199,21 +199,7 @@ try {
   assert.equal(r.code, 0, r.output);
   passed++;
 
-  // 12. With billing configured, one real send makes exactly one usage movement, negative.
-  d = setup();
-  await run(d, 'fetch');
-  r = await run(d, 'deliver', {CREDIT_RPC: 'ya_credit_test', CREDIT_COST_PER_MINUTE: '2'});
-  assert.equal(r.code, 0, r.output);
-  assert.equal(state.charges.length, 1);
-  assert.equal(state.charges[0].p_kind, 'usage');
-  assert.equal(state.charges[0].p_delta, -2);
-  assert.equal(state.charges[0].p_sess, 'tg:555');
-  r = await run(d, 'deliver', {CREDIT_RPC: 'ya_credit_test', CREDIT_COST_PER_MINUTE: '2'});
-  assert.equal(r.code, 0, r.output);
-  assert.equal(state.charges.length, 1, 'retry must not double charge');
-  passed++;
-
-  console.log(`PASS ${passed} groups: fetch, telegram deliver, post-delivery suppression, missing plan, whatsapp deliver, rejected send, stage messages, refused chat, allowed chat, named missing secret, preflight, single charge`);
+  console.log(`PASS ${passed} groups: fetch, telegram deliver, post-delivery suppression, missing plan, whatsapp deliver, rejected send, stage messages, refused chat, allowed chat, named missing secret, preflight`);
 } finally {
   server.close();
   for (const dir of dirs) rmSync(dir, {recursive: true, force: true});

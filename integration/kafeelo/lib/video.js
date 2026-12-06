@@ -2,6 +2,7 @@
 // Deterministic on purpose: no model call, so a video request never depends on the model
 // deciding to act, and never costs a token. Copy this file to lib/video.js in the kafeelo repo.
 import { sbRpc } from './sb.js';
+import { spendForVideo } from './credit.js';
 
 const VID_RX = /(فيديو|فيديوهات|فيديوها|موشن\s*جرافيك|موشن جرافيك|ريلز|ريل|video|motion graphic)/i;
 const DUR_RX = /(\d+)\s*(دقيق|دقايق|دقيقة|دقايق|دقيقه|دقيقتين|ثاني|ثواني|ثانية|ثانيه|sec|second|min|minute)/i;
@@ -64,8 +65,10 @@ async function dispatchRender(jobId) {
   if (r.status !== 204) throw new Error('dispatch ' + r.status);
 }
 
-// Creates the row, then dispatches. Returns {ok:true, id} or {ok:false, reason}.
-export async function startVideo({ session, platform, chat, minutes, voice, topic }) {
+// Creates the row, charges for it, then dispatches. The charge happens here, before any
+// render minute is spent, so a customer with no balance is refused while it is still free.
+// Returns {ok:true, id, minutes, charged, balance} or {ok:false, reason, need, balance, detail}.
+export async function startVideo({ session, platform, chat, phone, minutes, voice, topic }) {
   let row;
   try {
     const out = await sbRpc('ya_video_new', {
@@ -80,12 +83,29 @@ export async function startVideo({ session, platform, chat, minutes, voice, topi
     return { ok: false, reason: 'error' };
   }
   if (!row || !row.id) return { ok: false, reason: 'error' };
+
+  // Charge against the job id, so the movement is traceable back to this video.
+  const pay = await spendForVideo({ phone, channel: platform, ref: row.id });
+  if (!pay.ok) {
+    // Close the row: a queued row would block this chat with "busy" forever.
+    await sbRpc('ya_video_fail', {
+      p_key: process.env.VIDEO_WORKER_KEY || '', p_id: row.id,
+      p_stage: pay.error === 'insufficient_credit' ? 'credit' : 'billing',
+    }).catch(() => {});
+    return {
+      ok: false,
+      reason: pay.error === 'insufficient_credit' ? 'insufficient' : 'billing',
+      need: pay.need, balance: pay.balance, detail: pay.error,
+    };
+  }
+
   try {
     await dispatchRender(row.id);
   } catch (e) {
-    // The row exists but nothing will render it. Mark it failed so it does not block the chat.
+    // Paid but nothing will render it. Mark it failed so the chat is not blocked; the charge
+    // stands until a refund path exists (open item, see PATCH.md).
     await sbRpc('ya_video_fail', { p_key: process.env.VIDEO_WORKER_KEY || '', p_id: row.id, p_stage: 'dispatch' }).catch(() => {});
-    return { ok: false, reason: 'dispatch' };
+    return { ok: false, reason: 'dispatch', charged: pay.charged };
   }
-  return { ok: true, id: row.id, minutes: row.minutes || minutes };
+  return { ok: true, id: row.id, minutes: row.minutes || minutes, charged: pay.charged, balance: pay.balance };
 }

@@ -6,7 +6,9 @@ sends the file back on the same channel. No manual step.
 ## Flow
 
 1. The bot webhook (in the private `kafeelo` repo) sees a video request, creates a `ya_video`
-   row and dispatches `event_type: render` with the row id. It answers the customer immediately.
+   row, charges the account with `ya_spend`, then dispatches `event_type: render` with the row id.
+   It answers the customer immediately. The charge happens here, before any render, so an account
+   with no balance is refused while the render costs nothing. This worker never charges.
 2. `.github/workflows/render.yml` starts, fetches the row, renders 1080p, sends the file on
    Telegram or WhatsApp, and closes the row.
 3. On any failure the workflow tells the customer in their own channel and marks the row failed.
@@ -22,7 +24,8 @@ sends the file back on the same channel. No manual step.
 - `tts/index.mjs` — voice switch: `edge` | `none` | `gemini` (paid tier only).
 - `supabase/video-2026-12-06.sql` — the `ya_video` table and its five functions.
 - `integration/kafeelo/` — the drop-in `lib/video.js` and the exact patch for the bot webhooks.
-- `test/job-paths.mjs` — offline tests for every job path. `test/*.json` — sample scene plans.
+- `test/job-paths.mjs` — offline tests for every job path. `test/credit-paths.mjs` — the
+  charge-at-request path, including the ok-but-charged-zero trap. `test/*.json` — sample plans.
 
 ## Secrets and variables
 
@@ -35,13 +38,18 @@ sends the file back on the same channel. No manual step.
 | `WHATSAPP_TOKEN` | repo secret | WhatsApp Cloud API token |
 | `WHATSAPP_PHONE_ID` | repo secret | WhatsApp phone number id |
 | `TTS_PROVIDER` | repo variable | `edge` (default), `none`, or `gemini` |
-| `CREDIT_RPC` | repo variable | the balance/ledger function; charge stays off until it and the next line are set |
-| `CREDIT_COST_PER_MINUTE` | repo variable | credits per video minute |
 
 Run `node job.mjs check` to see every secret by name with present or missing, without printing
 any value. The workflow runs it first, so a missing secret fails in seconds and says which one.
 
 This repo is public: never put customer text in a workflow input or a log line.
+
+## Credits
+
+The webhook charges with `ya_spend(p_server, p_phone, p_action, p_model, p_channel, p_ref)` and
+treats `charged > 0` as the only success. An inactive or missing `ya_actions` row returns
+`ok: true` with `charged: 0`; the webhook closes the job as `billing` rather than render free.
+`p_ref` is the `ya_video` row id, so every usage movement traces back to one video.
 
 ## Measured
 

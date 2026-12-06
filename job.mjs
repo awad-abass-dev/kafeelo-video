@@ -3,7 +3,6 @@
 // Commands: fetch <job_id> | deliver <job_id> | fail <job_id>
 import fs from 'node:fs';
 import {execFileSync} from 'node:child_process';
-import {chargeUsage, chargeConfigured} from './credit.mjs';
 
 const SB_URL = process.env.SB_URL || 'https://feiedpycjfeoczvqwoal.supabase.co';
 const SB_KEY = process.env.SB_KEY || '';
@@ -19,7 +18,6 @@ const REQUIRED = {
   base: ['SB_KEY', 'VIDEO_WORKER_KEY'],
   telegram: ['TELEGRAM_BOT_TOKEN'],
   whatsapp: ['WHATSAPP_TOKEN', 'WHATSAPP_PHONE_ID'],
-  billing: ['CREDIT_RPC', 'CREDIT_COST_PER_MINUTE'],
 };
 
 function missingSecrets(platform) {
@@ -39,11 +37,9 @@ function requireEnv(platform) {
 function checkConfig() {
   const rowsOut = [];
   for (const [group, names] of Object.entries(REQUIRED)) {
-    if (group === 'billing') continue; // optional until the ledger signature is known
     for (const n of names) rowsOut.push([group, n, !!process.env[n]]);
   }
   for (const [g, n, ok] of rowsOut) console.log(`${ok ? 'ok     ' : 'MISSING'} ${g.padEnd(9)} ${n}`);
-  console.log(`info    billing   charge ${chargeConfigured() ? 'enabled' : 'disabled (deliveries will log it)'}`);
   const bad = rowsOut.filter((r) => !r[2]).length;
   if (bad) { console.log(`\n${bad} missing`); process.exitCode = 78; return; }
   console.log('\nall present');
@@ -187,7 +183,6 @@ async function deliver(id) {
   let receipt = saved && saved.job_id === id && saved.message_id ? saved : null;
   if (!receipt && job.message_id) receipt = {job_id: id, message_id: job.message_id};
 
-  let sentNow = false;
   if (!receipt) {
     let size = fs.statSync('out.mp4').size;
     if (size > limit) { reencode(34); size = fs.statSync('out.mp4').size; }
@@ -203,14 +198,6 @@ async function deliver(id) {
     }
     receipt = {job_id: id, message_id: messageId, platform: meta.platform, bytes: fs.statSync('out.mp4').size};
     fs.writeFileSync(RECEIPT, JSON.stringify(receipt));
-    sentNow = true;
-  }
-
-  // Billing runs once per real send, never on a retry of an already delivered job.
-  if (sentNow) {
-    const c = await chargeUsage({session: job.session, minutes: job.minutes, jobId: id, rpc});
-    if (c.charged) console.log(`charged ${c.cost} credits for ${job.minutes} min`);
-    else console.log(`credit charge skipped: ${c.reason}`);
   }
 
   await rpc('ya_video_done', {p_key: WORKER_KEY, p_id: id, p_message_id: receipt.message_id});
