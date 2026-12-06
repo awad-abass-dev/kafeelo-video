@@ -56,8 +56,8 @@ const Scene = ({s}) => {
     return (
       <AbsoluteFill style={{justifyContent: 'center', alignItems: 'center', padding: 80}}>
         <div style={{...base}}>
-          <div style={{fontSize: 168, fontWeight: 900, color: ACCENT, transform: `scale(${0.9 + 0.1 * pop})`, lineHeight: 1.1, textShadow: `0 0 80px ${ACCENT}66`}}>{s.text}</div>
-          {s.sub && <div style={{fontSize: 58, fontWeight: 700, marginTop: 24, opacity: fade}}>{s.sub}</div>}
+          <div style={{fontSize: s.text.length > 9 ? 108 : s.text.length > 6 ? 132 : 168, fontWeight: 900, color: ACCENT, transform: `scale(${0.9 + 0.1 * pop})`, lineHeight: 1.22, textShadow: `0 0 80px ${ACCENT}66`, whiteSpace: 'pre-wrap'}}>{s.text}</div>
+          {s.sub && <div style={{fontSize: 56, fontWeight: 700, marginTop: 46, opacity: fade}}>{s.sub}</div>}
         </div>
       </AbsoluteFill>
     );
@@ -75,8 +75,8 @@ const Scene = ({s}) => {
   // bullets
   return (
     <AbsoluteFill style={{justifyContent: 'center', alignItems: 'center', padding: 90}}>
-      <div style={{...base, width: '100%'}}>
-        <div style={{fontSize: 96, fontWeight: 900, marginBottom: 40, opacity: fade}}>{s.text}</div>
+      <div style={{...base, width: 900, maxWidth: '100%', textAlign: 'right'}}>
+        <div style={{fontSize: 92, fontWeight: 900, marginBottom: 44, opacity: fade}}>{s.text}</div>
         {(s.items || []).map((it, i) => {
           const o = interpolate(f, [14 + i * 12, 28 + i * 12], [0, 1], {extrapolateLeft: 'clamp', extrapolateRight: 'clamp'});
           return (
