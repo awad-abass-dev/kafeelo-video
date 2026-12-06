@@ -192,6 +192,24 @@ Worker side, already in place: `TTS_PROVIDER=site` selects it, `SITE_TTS_URL` mu
 `SITE_HOOK_KEY` or `VIDEO_WORKER_KEY` is the auth. `TTS_PROVIDER=edge` remains the free fallback,
 `none` renders on-screen text only.
 
+### Spoken length: what the plan is measured against
+
+Character count alone does not predict duration. On edge-tts ar-EG-SalmaNeural the same 809
+characters came out as 79 s of long sentences and 137 s of short ones, because every full stop is a
+pause. Six clips between 18 s and 137 s fitted to 11.4 characters per second of speech, plus 1.1 s
+per full stop and 0.13 s per Arabic comma, predicting every clip within 1.4 s.
+
+So `schema.mjs` estimates the spoken seconds of a plan and requires the estimate to be within 0.8x to
+1.3x of the paid minutes, and the planning budget is about **540 characters per spoken minute** (so
+1,080 for two minutes, not the old 1,400). A plan written at the old 700 a minute passes the old rule
+and renders about 1.5x long.
+
+The estimate is checked before a render. After the render, `build.mjs` measures the audio that
+exists and logs it (`speech length: 59.1s for 1 min requested (515 chars, 523 chars/min, 0.98x)`),
+annotates the run when it is outside the same band, and writes it into `speech.json`. It never fails
+a job and never cuts audio to fit: a paid customer getting a slightly long video beats getting
+nothing.
+
 ### What the worker does when the endpoint refuses (tts/speak.mjs)
 
 The route runs on a free tier, so `tts_429` after a short burst is expected, not exceptional. A paid

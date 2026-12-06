@@ -1,7 +1,7 @@
 // node build.mjs <scenes.json> [minutes] -> writes plan.json + public/*.mp3 (or .wav) with frame counts.
 // Speech is paced and retried, and a refusal falls back rather than failing the job: see tts/speak.mjs.
 import fs from 'node:fs'; import path from 'node:path'; import {execFileSync} from 'node:child_process';
-import {validatePlan} from './schema.mjs'; import {speakAll, summaryLine} from './tts/speak.mjs';
+import {validatePlan, estimatePlanSeconds} from './schema.mjs'; import {speakAll, summaryLine} from './tts/speak.mjs';
 const [,,inp,minutes='3']=process.argv; const provider=process.env.TTS_PROVIDER||'edge';
 const plan=JSON.parse(fs.readFileSync(inp,'utf8'));
 const errs=validatePlan(plan,+minutes); if(errs.length){console.error('INVALID',errs);process.exit(2);}
@@ -10,6 +10,10 @@ fs.mkdirSync('public',{recursive:true});
 // No voice: on-screen text only, timed by reading speed.
 const silentFrames=(s)=>Math.round((Math.max(4,s.voice.length/9.4)+0.6)*30);
 const spokenSeconds=(file)=>parseFloat(execFileSync('ffprobe',['-v','error','-show_entries','format=duration','-of','csv=p=0',file]).toString());
+
+// The estimate the plan was checked against, so the run log carries prediction next to the audio.
+const predicted=estimatePlanSeconds(plan);
+console.log(`predicted speech: ~${Math.round(predicted)}s for ${minutes} min requested`);
 
 if(provider==='none'){
   plan.scenes.forEach((s)=>{s.frames=silentFrames(s);});
@@ -38,6 +42,7 @@ if(provider==='none'){
   speech.chars=chars;
   speech.charsPerMinute=Math.round(rate);
   speech.lengthRatio=Number(ratio.toFixed(2));
+  speech.predictedSeconds=Number(predicted.toFixed(2));
   console.log(`speech length: ${spoken.toFixed(1)}s of audio for ${minutes} min requested ` +
     `(${chars} chars, ${rate.toFixed(0)} chars/min, ${ratio.toFixed(2)}x)`);
   if(ratio<0.8||ratio>1.3) console.log(`::warning::spoken length is ${ratio.toFixed(2)}x the requested ${minutes} min`);

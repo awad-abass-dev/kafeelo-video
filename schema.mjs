@@ -1,3 +1,22 @@
+// Spoken length, punctuation-aware. Fitted on six edge-tts ar-EG-SalmaNeural clips rendered
+// 2026-12-06 (18 s to 137 s): 11.4 characters per second of speech, plus 1.1 s at every full stop
+// and 0.13 s at every Arabic comma. Predicted against measured came back within 1.4 s on every clip,
+// where the old flat 700 characters per minute was out by 40% on ordinary prose.
+export const SPEECH = {charsPerSecond: 11.4, sentencePause: 1.1, clausePause: 0.13};
+
+export function estimateSpokenSeconds(text) {
+  const t = typeof text === 'string' ? text.trim() : '';
+  if (!t) return 0;
+  const sentences = (t.match(/[.!?؟…]/g) || []).length;
+  const clauses = (t.match(/[،,؛;:]/g) || []).length;
+  return t.length / SPEECH.charsPerSecond + sentences * SPEECH.sentencePause + clauses * SPEECH.clausePause;
+}
+
+export function estimatePlanSeconds(plan) {
+  const scenes = plan && Array.isArray(plan.scenes) ? plan.scenes : [];
+  return scenes.reduce((n, s) => n + estimateSpokenSeconds(s && s.voice), 0);
+}
+
 // Scene JSON validator. The model only ever produces data matching this; never code.
 export const TYPES = ['title','bullets','stat','quote','outro'];
 const str=(v,max)=>typeof v==='string'&&v.trim().length>0&&v.length<=max;
@@ -22,12 +41,16 @@ export function validatePlan(p, minutes){
     if(!str(s.voice,600)) errs.push(`${w}: voice missing/too long (max 600)`);
     for(const k of Object.keys(s)) if(!['type','text','sub','items','voice'].includes(k)) errs.push(`${w}: unknown key ${k}`);
   });
-  // How long the finished video actually runs. Measured on row 807e7377: 2,663 characters of
-  // Egyptian Arabic came back as 228 s of speech, about 700 characters per spoken minute. A plan
-  // whose total spoken text misses that budget by more than 30% is a video of the wrong length,
-  // whatever its scene count says. 2 min => 1,120 to 1,820 characters.
-  const spoken = p.scenes.reduce((n, s) => n + (typeof s.voice === 'string' ? s.voice.trim().length : 0), 0);
-  const lo = Math.round(minutes * 700 * 0.8), hi = Math.round(minutes * 700 * 1.3);
-  if (spoken < lo || spoken > hi) errs.push(`total voice ${spoken} chars outside ${lo}-${hi} for ${minutes} min`);
+  // How long the finished video actually runs. Character count alone is not enough: on edge-tts
+  // ar-EG-SalmaNeural the same 809 characters came out as 79 s of long sentences and 137 s of short
+  // ones, because every full stop is a pause. So the estimate counts the pauses too. A plan whose
+  // estimated speech misses the paid length by more than 30% is a video of the wrong length,
+  // whatever its scene count says.
+  const spoken = estimatePlanSeconds(p);
+  const target = minutes * 60;
+  const lo = target * 0.8, hi = target * 1.3;
+  if (spoken < lo || spoken > hi) {
+    errs.push(`spoken length ~${Math.round(spoken)}s outside ${Math.round(lo)}-${Math.round(hi)}s for ${minutes} min`);
+  }
   return errs;
 }

@@ -2,7 +2,7 @@
 // PROVIDERS: site (the product's own planner endpoint) | stub (plumbing tests only)
 //            | groq | cloudflare | gemini
 import fs from 'node:fs';
-import {validatePlan} from './schema.mjs';
+import {validatePlan, estimatePlanSeconds} from './schema.mjs';
 
 const req = process.env.REQUEST_TEXT || '';
 const minutes = Number(process.env.MINUTES || 3);
@@ -18,10 +18,13 @@ if (provider === 'stub' && process.env.ALLOW_STUB !== 'true') {
   process.exit(3);
 }
 
+// 540 characters a spoken minute is what Egyptian Arabic actually measures on edge-tts; see
+// SPEECH in schema.mjs for the punctuation-aware estimate the plan is then checked against.
 const prompt = fs.readFileSync('prompt.md', 'utf8')
   .replaceAll('{MINUTES}', String(minutes))
   .replaceAll('{TOPIC}', req)
-  .replaceAll('{SCENES}', String(Math.round(minutes * 4)));
+  .replaceAll('{SCENES}', String(Math.round(minutes * 4)))
+  .replaceAll('{TOTAL_CHARS}', String(Math.round(minutes * 540)));
 
 // The stub is for plumbing, never for a customer video. It still has to respect the row's length:
 // about four scenes per minute, with voice lines long enough to fill them. A fixed four scenes made
@@ -58,9 +61,17 @@ function stubPlan() {
   // a customer's screen, and this stub must not invent one.
   scenes.push({type: 'outro', text: 'تابعنا', sub: HANDLE, voice: 'تابعنا، وجرب كافيلو بنفسك. ابعتلنا رسالة واطلب فيديو عن أي حاجة.'});
   // Keep the placeholder inside the same spoken-length budget a real plan has to meet, so a smoke
-  // row exercises the validator the way a customer row does.
-  const per = Math.round(minutes * 700 / scenes.length);
-  scenes.forEach((s, i) => { s.voice = padTo(s.voice || lines[i % lines.length], per); });
+  // row exercises the validator the way a customer row does. Padding is by characters, but the check
+  // is punctuation-aware, so the padding is refitted against the estimate rather than assumed.
+  const target = minutes * 60;
+  const originals = scenes.map((s, i) => s.voice || lines[i % lines.length]);
+  let per = Math.round(minutes * 540 / scenes.length);
+  for (let pass = 0; pass < 6; pass++) {
+    scenes.forEach((s, i) => { s.voice = padTo(originals[i], per); });
+    const est = estimatePlanSeconds({scenes});
+    if (Math.abs(est - target) <= target * 0.08) break;
+    per = Math.max(40, Math.round(per * (target / est)));
+  }
   return {title: topic, voice, gender: 'female', scenes};
 }
 

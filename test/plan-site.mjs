@@ -12,16 +12,16 @@ const root = path.resolve('.');
 let mode = 'ok';
 let seen = null;
 
-// Sized like a real 2-minute plan: about 700 spoken characters per minute, so the total-speech
-// rule in schema.mjs accepts it. Each line is the same phrase twice, roughly 180 characters.
+// Sized like a real 2-minute plan: about 540 spoken characters per minute, which is what Egyptian
+// Arabic actually measures on edge-tts, so the punctuation-aware rule in schema.mjs accepts it.
 const LINE = 'المية سر الحياة وكل ما تشربها بانتظام جسمك بيستفيد بطرق كتير، وده اللي بنشرحه في الفيديو ده بالتفصيل. ';
 const plan = {
   title: 'اختبار فيديو كفيلو', voice: 'eg', gender: 'female',
   scenes: Array.from({length: 8}, (_, i) => (i === 0
-    ? {type: 'title', text: 'القهوة', sub: 'كافيلو', voice: LINE + LINE}
+    ? {type: 'title', text: 'القهوة', sub: 'كافيلو', voice: LINE + LINE.slice(0, 32)}
     : i === 7
-      ? {type: 'outro', text: 'تابعنا', sub: 'whatever the model wrote', voice: LINE + LINE}
-      : {type: 'stat', text: 'خطوة', sub: 'بتفرق', voice: LINE + LINE})),
+      ? {type: 'outro', text: 'تابعنا', sub: 'whatever the model wrote', voice: LINE + LINE.slice(0, 32)}
+      : {type: 'stat', text: 'خطوة', sub: 'بتفرق', voice: LINE + LINE.slice(0, 32)})),
 };
 
 const server = http.createServer(async (req, res) => {
@@ -95,7 +95,14 @@ try {
   assert.ok(/refusing to plan with the stub/.test(r.output), r.output);
   passed++;
 
-  console.log(`PASS ${passed} groups: site plan used, failing endpoint readable, missing key named, missing url named, stub guarded`);
+  // 6. The stub, when a smoke row allows it, produces a plan the customer validator accepts.
+  for (const minutes of ['1', '2', '3']) {
+    r = await run({PLAN_PROVIDER: 'stub', ALLOW_STUB: 'true', MINUTES: minutes});
+    assert.equal(r.code, 0, `stub plan for ${minutes} min: ${r.output}`);
+  }
+  passed++;
+
+  console.log(`PASS ${passed} groups: site plan used, failing endpoint readable, missing key named, missing url named, stub guarded, stub fits every length`);
 } finally {
   server.close();
   for (const d of dirs) rmSync(d, {recursive: true, force: true});
