@@ -4,7 +4,16 @@
 // Contents: write GitHub token. The row is never charged, because ya_spend is only called by the
 // bot webhook, and this script does not go through the webhook.
 //
-//   node scripts/smoke.mjs --chat 201130030712 --platform whatsapp --topic "القهوة" [--minutes 1] [--dry-run]
+//   node scripts/smoke.mjs --chat 201130030712 --platform whatsapp --topic "القهوة" [--minutes 1] [--dry-run] --confirm-notified
+//
+// --confirm-notified is required to send anything: an unexplained test clip arriving on a real
+// customer channel reads as a glitch, so the owner is told first, every time.
+//
+// WhatsApp only accepts a free-form message inside the 24 hour customer service window, which
+// opens when the user messages the business. Outside it the delivery step is refused and the job
+// fails at 'deliver' with the charge (if any) standing. So the target must have messaged the bot
+// shortly before the run. Meta, "Service messages": free-form messages are allowed "during a
+// customer service window"; Twilio documents the same window as error 63016.
 //
 // Needs SB_KEY (public key is fine), GITHUB_TOKEN, VIDEO_REPO (optional). Prints the row id and the
 // run URL, and nothing else. --dry-run prints the two requests instead of sending them.
@@ -19,6 +28,7 @@ const flag = (name, dflt) => {
   return i >= 0 && args[i + 1] && !args[i + 1].startsWith('--') ? args[i + 1] : dflt;
 };
 const dry = args.includes('--dry-run');
+const notified = args.includes('--confirm-notified');
 
 const chat = flag('chat', '');
 const platform = flag('platform', 'whatsapp');
@@ -28,6 +38,10 @@ const voice = flag('voice', 'eg');
 
 if (!chat || !topic) {
   console.error('usage: node scripts/smoke.mjs --chat <id> --topic <subject> [--platform whatsapp|telegram] [--minutes 1] [--voice eg|sd] [--dry-run]');
+  process.exit(64);
+}
+if (!dry && !notified) {
+  console.error('refusing to dispatch: pass --confirm-notified once the owner knows a test clip is coming.');
   process.exit(64);
 }
 if (!dry && !SB_KEY) { console.error('missing SB_KEY'); process.exit(78); }

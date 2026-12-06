@@ -138,9 +138,16 @@ and dispatch it yourself (below). The charge is the only hop that needs the row 
 `scripts/smoke.mjs` does steps 1 and 2 below in one command:
 
     SB_KEY=<publishable key> GITHUB_TOKEN=<contents:write token> \
-      node scripts/smoke.mjs --chat <chat id> --topic "القهوة" --minutes 1
+      node scripts/smoke.mjs --chat <chat id> --topic "القهوة" --minutes 1 --confirm-notified
 
-Add `--dry-run` to see the two requests without sending them. The same steps by hand:
+Add `--dry-run` to see the two requests without sending them. The script refuses to dispatch
+without `--confirm-notified`: an unexplained test clip on a real customer channel reads as a
+glitch, so the owner is told a test is coming before it goes, every time.
+
+WhatsApp delivery only works inside the 24 hour customer service window, which opens when the user
+messages the business (Meta, "Service messages"; Twilio reports the closed window as error 63016).
+So the target must have messaged the bot shortly before the run, or the job fails at `deliver`. The
+same steps by hand:
 
 1. Create a row with the anon key:
    POST `https://feiedpycjfeoczvqwoal.supabase.co/rest/v1/rpc/ya_video_new` with
