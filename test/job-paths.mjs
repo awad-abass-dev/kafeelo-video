@@ -26,6 +26,7 @@ const server = http.createServer(async (req, res) => {
       return json([{...state.job, ...(state.patch || {})}]);
     }
     if (fn === 'ya_gate_tg2' || fn === 'ya_gate2') return json(state.gate || {allowed: true, reason: 'ok'});
+    if (fn.startsWith('ya_credit')) { state.charges.push(args); return json(null, 204); }
     if (fn === 'ya_video_done') { state.done = args; return json(null, 204); }
     if (fn === 'ya_video_fail') { state.failed = args; return json(null, 204); }
     return json({message: 'unknown rpc ' + fn}, 404);
@@ -59,7 +60,7 @@ function setup(over = {}) {
     job: {id: 'j1', session: 'tg:555', platform: 'telegram', chat: '555', minutes: 1, voice: 'eg',
       status: 'queued', scenes: {title: 't', voice: 'eg', scenes: []}, message_id: null},
     calls: [], videos: 0, uploads: 0, messages: [], waMessages: [], done: null, failed: null,
-    gate: {allowed: true, reason: 'ok'}, ...over,
+    gate: {allowed: true, reason: 'ok'}, charges: [], ...over,
   };
   const dir = mkdtempSync(path.join(tmpdir(), 'job-test-'));
   dirs.push(dir);
@@ -180,7 +181,39 @@ try {
   assert.ok(existsSync(path.join(d, 'scenes.json')));
   passed++;
 
-  console.log(`PASS ${passed} groups: fetch, telegram deliver, post-delivery suppression, missing plan, whatsapp deliver, rejected send, stage messages, refused chat, allowed chat`);
+  // 10. A missing secret names itself instead of failing vaguely.
+  d = setup();
+  r = await run(d, 'fetch', {VIDEO_WORKER_KEY: ''});
+  assert.equal(r.code, 78);
+  assert.ok(/missing secret\(s\): VIDEO_WORKER_KEY/.test(r.output), r.output);
+  assert.equal(state.calls.includes('ya_video_get'), false);
+  passed++;
+
+  // 11. The preflight lists every name and reports the missing ones.
+  d = setup();
+  r = await run(d, 'check', {WHATSAPP_TOKEN: ''});
+  assert.equal(r.code, 78);
+  assert.ok(/MISSING\s+whatsapp\s+WHATSAPP_TOKEN/.test(r.output), r.output);
+  assert.ok(/ok\s+base\s+VIDEO_WORKER_KEY/.test(r.output), r.output);
+  r = await run(d, 'check');
+  assert.equal(r.code, 0, r.output);
+  passed++;
+
+  // 12. With billing configured, one real send makes exactly one usage movement, negative.
+  d = setup();
+  await run(d, 'fetch');
+  r = await run(d, 'deliver', {CREDIT_RPC: 'ya_credit_test', CREDIT_COST_PER_MINUTE: '2'});
+  assert.equal(r.code, 0, r.output);
+  assert.equal(state.charges.length, 1);
+  assert.equal(state.charges[0].p_kind, 'usage');
+  assert.equal(state.charges[0].p_delta, -2);
+  assert.equal(state.charges[0].p_sess, 'tg:555');
+  r = await run(d, 'deliver', {CREDIT_RPC: 'ya_credit_test', CREDIT_COST_PER_MINUTE: '2'});
+  assert.equal(r.code, 0, r.output);
+  assert.equal(state.charges.length, 1, 'retry must not double charge');
+  passed++;
+
+  console.log(`PASS ${passed} groups: fetch, telegram deliver, post-delivery suppression, missing plan, whatsapp deliver, rejected send, stage messages, refused chat, allowed chat, named missing secret, preflight, single charge`);
 } finally {
   server.close();
   for (const dir of dirs) rmSync(dir, {recursive: true, force: true});

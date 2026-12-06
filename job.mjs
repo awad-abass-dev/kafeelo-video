@@ -3,6 +3,7 @@
 // Commands: fetch <job_id> | deliver <job_id> | fail <job_id>
 import fs from 'node:fs';
 import {execFileSync} from 'node:child_process';
+import {chargeUsage, chargeConfigured} from './credit.mjs';
 
 const SB_URL = process.env.SB_URL || 'https://feiedpycjfeoczvqwoal.supabase.co';
 const SB_KEY = process.env.SB_KEY || '';
@@ -12,6 +13,41 @@ const TG_API = process.env.TG_API_BASE || 'https://api.telegram.org';
 const WA_TOKEN = process.env.WHATSAPP_TOKEN || '';
 const WA_PHONE_ID = process.env.WHATSAPP_PHONE_ID || '';
 const GRAPH = process.env.GRAPH_BASE || 'https://graph.facebook.com/v20.0';
+
+// A missing secret must name itself, not surface as a vague failure three steps later.
+const REQUIRED = {
+  base: ['SB_KEY', 'VIDEO_WORKER_KEY'],
+  telegram: ['TELEGRAM_BOT_TOKEN'],
+  whatsapp: ['WHATSAPP_TOKEN', 'WHATSAPP_PHONE_ID'],
+  billing: ['CREDIT_RPC', 'CREDIT_COST_PER_MINUTE'],
+};
+
+function missingSecrets(platform) {
+  const names = [...REQUIRED.base, ...(REQUIRED[platform] || [])];
+  return names.filter((n) => !process.env[n]);
+}
+
+function requireEnv(platform) {
+  const miss = missingSecrets(platform);
+  if (miss.length) {
+    const e = new Error(`missing secret(s): ${miss.join(', ')}`);
+    e.config = true;
+    throw e;
+  }
+}
+
+function checkConfig() {
+  const rowsOut = [];
+  for (const [group, names] of Object.entries(REQUIRED)) {
+    if (group === 'billing') continue; // optional until the ledger signature is known
+    for (const n of names) rowsOut.push([group, n, !!process.env[n]]);
+  }
+  for (const [g, n, ok] of rowsOut) console.log(`${ok ? 'ok     ' : 'MISSING'} ${g.padEnd(9)} ${n}`);
+  console.log(`info    billing   charge ${chargeConfigured() ? 'enabled' : 'disabled (deliveries will log it)'}`);
+  const bad = rowsOut.filter((r) => !r[2]).length;
+  if (bad) { console.log(`\n${bad} missing`); process.exitCode = 78; return; }
+  console.log('\nall present');
+}
 
 // Telegram bots may send up to 50 MB; WhatsApp Cloud API video is capped at 16 MB.
 const LIMITS = {telegram: 50 * 1024 * 1024, whatsapp: 16 * 1024 * 1024};
@@ -68,6 +104,7 @@ async function accountAllowed(job) {
 }
 
 async function fetchJob(id) {
+  requireEnv();
   const job = await jobRow(id);
   // Write the destination before anything can fail, so a later fail() can still reach the customer.
   fs.writeFileSync('meta.json', JSON.stringify(metaFor(job)));
@@ -143,12 +180,14 @@ async function deliver(id) {
   const meta = metaFor(job);
   const limit = LIMITS[meta.platform];
   if (!limit) throw new Error(`platform ${meta.platform} has no delivery path`);
+  requireEnv(meta.platform);
 
   // A previous attempt may have already sent the file. Never send it twice.
   const saved = readJson(RECEIPT);
   let receipt = saved && saved.job_id === id && saved.message_id ? saved : null;
   if (!receipt && job.message_id) receipt = {job_id: id, message_id: job.message_id};
 
+  let sentNow = false;
   if (!receipt) {
     let size = fs.statSync('out.mp4').size;
     if (size > limit) { reencode(34); size = fs.statSync('out.mp4').size; }
@@ -164,6 +203,14 @@ async function deliver(id) {
     }
     receipt = {job_id: id, message_id: messageId, platform: meta.platform, bytes: fs.statSync('out.mp4').size};
     fs.writeFileSync(RECEIPT, JSON.stringify(receipt));
+    sentNow = true;
+  }
+
+  // Billing runs once per real send, never on a retry of an already delivered job.
+  if (sentNow) {
+    const c = await chargeUsage({session: job.session, minutes: job.minutes, jobId: id, rpc});
+    if (c.charged) console.log(`charged ${c.cost} credits for ${job.minutes} min`);
+    else console.log(`credit charge skipped: ${c.reason}`);
   }
 
   await rpc('ya_video_done', {p_key: WORKER_KEY, p_id: id, p_message_id: receipt.message_id});
@@ -221,14 +268,17 @@ async function fail(id) {
 }
 
 const [cmd, id] = process.argv.slice(2);
-if (!id || !['fetch', 'deliver', 'fail'].includes(cmd)) {
-  console.error('usage: node job.mjs fetch|deliver|fail <job_id>');
+if (cmd === 'check') {
+  checkConfig();
+} else if (!id || !['fetch', 'deliver', 'fail'].includes(cmd)) {
+  console.error('usage: node job.mjs check | fetch|deliver|fail <job_id>');
   process.exit(64);
-}
-try {
-  await ({fetch: fetchJob, deliver, fail})[cmd](id);
-} catch (e) {
-  // Never log provider bodies: this repo is public.
-  console.error(e.message);
-  process.exitCode = 1;
+} else {
+  try {
+    await ({fetch: fetchJob, deliver, fail})[cmd](id);
+  } catch (e) {
+    // Never log provider bodies: this repo is public.
+    console.error(e.message);
+    process.exitCode = e.config ? 78 : 1;
+  }
 }

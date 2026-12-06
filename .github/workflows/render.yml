@@ -20,6 +20,14 @@ jobs:
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
+      - name: Preflight (names every missing secret and stops in seconds)
+        env:
+          SB_KEY: ${{ secrets.SB_KEY }}
+          VIDEO_WORKER_KEY: ${{ secrets.VIDEO_WORKER_KEY }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          WHATSAPP_TOKEN: ${{ secrets.WHATSAPP_TOKEN }}
+          WHATSAPP_PHONE_ID: ${{ secrets.WHATSAPP_PHONE_ID }}
+        run: node job.mjs check
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -63,11 +71,13 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           WHATSAPP_TOKEN: ${{ secrets.WHATSAPP_TOKEN }}
           WHATSAPP_PHONE_ID: ${{ secrets.WHATSAPP_PHONE_ID }}
+          CREDIT_RPC: ${{ vars.CREDIT_RPC }}
+          CREDIT_COST_PER_MINUTE: ${{ vars.CREDIT_COST_PER_MINUTE }}
         run: |
           echo deliver > stage.txt
           node job.mjs deliver "$JOB_ID"
       - name: Tell the customer it failed, and close the job
-        if: failure()
+        if: failure() && steps.fetch.outcome == 'success'
         env:
           JOB_ID: ${{ github.event.client_payload.job_id || github.event.inputs.job_id }}
           SB_URL: ${{ secrets.SB_URL }}
