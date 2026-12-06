@@ -1,0 +1,26 @@
+name: demo-render
+# Self-contained render: no database, no bot token. Used to measure a real Actions render.
+on:
+  workflow_dispatch:
+    inputs:
+      scenes: {description: 'scene json path in repo', required: false, default: 'test/brand.json'}
+      minutes: {description: 'requested minutes (sets the allowed scene count)', required: false, default: '1'}
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: 22}
+      - run: npm ci
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg fonts-noto-core fonts-noto-ui-core && pip install --quiet edge-tts
+      - name: Build audio + frames
+        run: node build.mjs "${{ github.event.inputs.scenes }}" "${{ github.event.inputs.minutes }}"
+        env: {TTS_PROVIDER: 'edge'}
+      - name: Render 1080x1080
+        run: npx remotion render brand.jsx Brand out.mp4 --crf=26 --concurrency=4
+      - name: Probe
+        run: ffprobe -v error -show_entries stream=codec_name,width,height,duration -show_entries format=size -of default=nw=1 out.mp4
+      - uses: actions/upload-artifact@v4
+        with: {name: demo-clip, path: out.mp4}
