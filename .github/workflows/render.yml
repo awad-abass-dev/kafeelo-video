@@ -58,9 +58,9 @@ jobs:
           JOB_ID: ${{ github.event.client_payload.job_id || github.event.inputs.job_id }}
           SB_KEY: ${{ secrets.SB_KEY }}
           VIDEO_WORKER_KEY: ${{ secrets.VIDEO_WORKER_KEY }}
-          PLAN_PROVIDER: ${{ vars.PLAN_PROVIDER || 'stub' }}
-          SITE_PLAN_URL: ${{ vars.SITE_PLAN_URL }}
-          SITE_HOOK_URL: ${{ vars.SITE_HOOK_URL }}
+          PLAN_PROVIDER: ${{ vars.PLAN_PROVIDER || 'site' }}
+          SITE_PLAN_URL: ${{ vars.SITE_PLAN_URL || 'https://sanad-gilt-nine.vercel.app/api/video/plan' }}
+          SITE_HOOK_URL: ${{ vars.SITE_HOOK_URL || 'https://sanad-gilt-nine.vercel.app/api/video/hook' }}
           SITE_HOOK_KEY: ${{ secrets.SITE_HOOK_KEY }}
         run: |
           echo plan > stage.txt
@@ -102,7 +102,7 @@ jobs:
           WHATSAPP_PHONE_ID: ${{ secrets.WHATSAPP_PHONE_ID }}
           SITE_HOOK_URL: ${{ vars.SITE_HOOK_URL }}
           SITE_HOOK_KEY: ${{ secrets.SITE_HOOK_KEY }}
-          SITE_DELIVER_URL: ${{ vars.SITE_DELIVER_URL }}
+          SITE_DELIVER_URL: ${{ vars.SITE_DELIVER_URL || 'https://sanad-gilt-nine.vercel.app/api/video/deliver' }}
         run: |
           echo deliver > stage.txt
           node job.mjs deliver "$JOB_ID"

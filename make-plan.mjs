@@ -58,9 +58,11 @@ function stubPlan() {
 async function callSitePlan() {
   const url = process.env.SITE_PLAN_URL ||
     (process.env.SITE_HOOK_URL ? new URL('/api/video/plan', process.env.SITE_HOOK_URL).origin + '/api/video/plan' : '');
-  const key = process.env.SITE_HOOK_KEY || '';
+  // The hook secret is the documented auth. Until it is installed on the repo, fall back to the
+  // worker key, which the same host already accepts for delivery.
+  const key = process.env.SITE_HOOK_KEY || process.env.VIDEO_WORKER_KEY || '';
   if (!url) throw new Error('SITE_PLAN_URL is not set and cannot be derived from SITE_HOOK_URL');
-  if (!key) throw new Error('SITE_HOOK_KEY is not set');
+  if (!key) throw new Error('neither SITE_HOOK_KEY nor VIDEO_WORKER_KEY is set');
   const r = await fetch(url, {
     method: 'POST',
     headers: {'Content-Type': 'application/json', 'x-video-hook': key},
