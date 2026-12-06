@@ -16,6 +16,11 @@ const GRAPH = process.env.GRAPH_BASE || 'https://graph.facebook.com/v20.0';
 // reports the outcome of a job it was given. Both are empty until that endpoint exists, and then
 // the report is the only change needed here.
 const SITE_HOOK_URL = process.env.SITE_HOOK_URL || '';
+// Delivery through the product: it holds the channel tokens, the worker holds none. The site pulls
+// the run artifact itself through the GitHub API, so the worker only names the run.
+const SITE_DELIVER_URL = process.env.SITE_DELIVER_URL || '';
+const RUN_ID = process.env.GITHUB_RUN_ID || '';
+const ARTIFACT_ID = process.env.ARTIFACT_ID || '';
 const SITE_HOOK_KEY = process.env.SITE_HOOK_KEY || '';
 
 // A missing secret must name itself, not surface as a vague failure three steps later.
@@ -223,6 +228,39 @@ async function sendVideo(meta, caption) {
   return tgSendVideo(meta.chat, caption);
 }
 
+// The site downloads the asset and sends it on the row's own chat. Retried once, because the site
+// keys the call on job_id; a 4xx is not retried, since it will fail the same way again.
+async function sendViaSite(meta, bytes) {
+  if (!RUN_ID && !ARTIFACT_ID) {
+    throw new Error('SITE_DELIVER_URL is set but neither GITHUB_RUN_ID nor ARTIFACT_ID is available');
+  }
+  const body = JSON.stringify({id: meta.job_id, run_id: RUN_ID, artifact_id: ARTIFACT_ID,
+    platform: meta.platform, minutes: meta.minutes, bytes});
+  let lastErr;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const r = await fetch(SITE_DELIVER_URL, {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json', 'x-video-worker': WORKER_KEY,
+          Authorization: 'Bearer ' + WORKER_KEY},
+        body,
+        signal: AbortSignal.timeout(120000),
+      });
+      const text = await r.text();
+      if (r.ok) {
+        let j = null;
+        try { j = JSON.parse(text); } catch { /* a plain 200 is enough */ }
+        return (j && (j.message_id || j.id)) || 'site-delivered';
+      }
+      lastErr = new Error(`deliver endpoint ${r.status}: ${text.slice(0, 200)}`);
+      if (r.status < 500) break;
+    } catch (e) {
+      lastErr = e;
+    }
+  }
+  throw lastErr;
+}
+
 async function deliver(id) {
   const job = await jobRow(id);
   const meta = metaFor(job);
@@ -240,13 +278,19 @@ async function deliver(id) {
     if (size > limit) { reencode(34); size = fs.statSync('out.mp4').size; }
     if (size > limit) throw new Error(`video still over the ${Math.round(limit / 1048576)} MB ${meta.platform} limit`);
     let messageId;
-    try {
-      messageId = await sendVideo(meta, 'فيديو جاهز من كافيلو 🎬');
-    } catch (e) {
-      // Only a size rejection is safe to retry. A timeout may have delivered already.
-      if (!e.sizeError) throw e;
-      reencode(36);
-      messageId = await sendVideo(meta, 'فيديو جاهز من كافيلو 🎬');
+    if (SITE_DELIVER_URL) {
+      // No direct fallback after a failed call: if the site already sent it and the response was
+      // lost, a fallback would send the same video to a real customer twice.
+      messageId = await sendViaSite(meta, size);
+    } else {
+      try {
+        messageId = await sendVideo(meta, 'فيديو جاهز من كافيلو 🎬');
+      } catch (e) {
+        // Only a size rejection is safe to retry. A timeout may have delivered already.
+        if (!e.sizeError) throw e;
+        reencode(36);
+        messageId = await sendVideo(meta, 'فيديو جاهز من كافيلو 🎬');
+      }
     }
     receipt = {job_id: id, message_id: messageId, platform: meta.platform, bytes: fs.statSync('out.mp4').size};
     fs.writeFileSync(RECEIPT, JSON.stringify(receipt));

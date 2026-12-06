@@ -41,6 +41,11 @@ const server = http.createServer(async (req, res) => {
     state.messages.push(body.toString());
     return json({ok: true, result: {message_id: 4243}});
   }
+  if (p === '/deliver') {
+    state.delivers.push({body: JSON.parse(body.toString() || '{}'), key: req.headers['x-video-worker']});
+    if (state.deliverStatus && state.deliverStatus !== 200) return json({error: 'nope'}, state.deliverStatus);
+    return json({ok: true, message_id: 'site-777'});
+  }
   if (p === '/hook') {
     state.hooks.push({body: JSON.parse(body.toString() || '{}'), key: req.headers['x-video-hook']});
     if (state.hookDown) return json({error: 'down'}, 500);
@@ -66,7 +71,7 @@ function setup(over = {}) {
     job: {id: 'j1', session: 'tg:555', platform: 'telegram', chat: '555', minutes: 1, voice: 'eg',
       status: 'queued', scenes: {title: 't', voice: 'eg', scenes: []}, message_id: null},
     calls: [], videos: 0, uploads: 0, messages: [], waMessages: [], done: null, failed: null,
-    hooks: [], hookDown: false, scenes: null,
+    hooks: [], hookDown: false, scenes: null, delivers: [], deliverStatus: 200,
     gate: {allowed: true, reason: 'ok'}, charges: [], ...over,
   };
   const dir = mkdtempSync(path.join(tmpdir(), 'job-test-'));
@@ -81,6 +86,7 @@ function run(cwd, cmd, extra = {}) {
     const p = spawn(process.execPath, [script, cmd, 'j1'], {
       cwd,
       env: {...process.env, SB_URL: base, SB_KEY: 'sb_publishable_test', VIDEO_WORKER_KEY: 'wk',
+        GITHUB_RUN_ID: '47644105082',
         TELEGRAM_BOT_TOKEN: 'tg', TG_API_BASE: base, WHATSAPP_TOKEN: 'wa', WHATSAPP_PHONE_ID: 'PN1',
         GRAPH_BASE: base, ...extra},
     });
@@ -299,7 +305,48 @@ try {
   assert.ok(/site hook not configured/.test(r.output), r.output);
   passed++;
 
-  console.log(`PASS ${passed} groups: fetch, telegram deliver, post-delivery suppression, topic without a plan, plan stored, whatsapp deliver, rejected send, stage messages, refused chat, duplicate dispatch no-op, stuck row recovers, allowed chat, named missing secret, preflight, channel-specific secrets, site hook delivered, site hook failed, hook down, hook off, hook-down fallback`);
+  // 16. Delivery goes through the site when it is configured, and the row records its message id.
+  d = setup();
+  await run(d, 'fetch');
+  r = await run(d, 'deliver', {SITE_DELIVER_URL: base + '/deliver'});
+  assert.equal(r.code, 0, r.output);
+  assert.equal(state.delivers.length, 1, r.output);
+  assert.equal(state.delivers[0].key, 'wk');
+  assert.equal(state.delivers[0].body.id, 'j1');
+  assert.equal(state.delivers[0].body.run_id, '47644105082');
+  assert.equal(state.delivers[0].body.platform, 'telegram');
+  assert.equal(state.done.p_message_id, 'site-777');
+  assert.equal(state.videos, 0, 'no direct send when the site delivers');
+  passed++;
+
+  // 17. A 5xx is retried once, then the run fails loudly.
+  d = setup({deliverStatus: 500});
+  await run(d, 'fetch');
+  r = await run(d, 'deliver', {SITE_DELIVER_URL: base + '/deliver'});
+  assert.equal(r.code, 1, r.output);
+  assert.equal(state.delivers.length, 2, 'one retry, no more');
+  assert.ok(/deliver endpoint 500/.test(r.output), r.output);
+  assert.equal(state.videos, 0);
+  passed++;
+
+  // 18. A 4xx is not retried: it will fail the same way again.
+  d = setup({deliverStatus: 403});
+  await run(d, 'fetch');
+  r = await run(d, 'deliver', {SITE_DELIVER_URL: base + '/deliver'});
+  assert.equal(r.code, 1, r.output);
+  assert.equal(state.delivers.length, 1);
+  passed++;
+
+  // 19. A deliver URL with no run reference fails before calling anything.
+  d = setup();
+  await run(d, 'fetch');
+  r = await run(d, 'deliver', {SITE_DELIVER_URL: base + '/deliver', GITHUB_RUN_ID: '', ARTIFACT_ID: ''});
+  assert.equal(r.code, 1, r.output);
+  assert.ok(/neither GITHUB_RUN_ID nor ARTIFACT_ID/.test(r.output), r.output);
+  assert.equal(state.delivers.length, 0);
+  passed++;
+
+  console.log(`PASS ${passed} groups: fetch, telegram deliver, post-delivery suppression, topic without a plan, plan stored, whatsapp deliver, rejected send, stage messages, refused chat, duplicate dispatch no-op, stuck row recovers, allowed chat, named missing secret, preflight, channel-specific secrets, site hook delivered, site hook failed, hook down, hook off, hook-down fallback, site delivery, deliver retry, deliver 4xx, missing run reference`);
 } finally {
   server.close();
   for (const dir of dirs) rmSync(dir, {recursive: true, force: true});
