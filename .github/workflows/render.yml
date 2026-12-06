@@ -44,6 +44,9 @@ jobs:
           SB_URL: ${{ secrets.SB_URL }}
           SB_KEY: ${{ secrets.SB_KEY }}
           VIDEO_WORKER_KEY: ${{ secrets.VIDEO_WORKER_KEY }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          WHATSAPP_TOKEN: ${{ secrets.WHATSAPP_TOKEN }}
+          WHATSAPP_PHONE_ID: ${{ secrets.WHATSAPP_PHONE_ID }}
         run: |
           echo fetch > stage.txt
           node job.mjs fetch "$JOB_ID"
