@@ -62,7 +62,10 @@ jobs:
           GROQ_KEY: ${{ secrets.GROQ_KEY }}
         run: |
           echo plan > stage.txt
-          REQUEST_TEXT="$(cat topic.txt)" MINUTES="$(cat minutes.txt)" VOICE="$(cat voice.txt)" node make-plan.mjs
+          # The stub may only plan a smoke row; a real customer row needs a real provider.
+          [ -f smoke.txt ] && export ALLOW_STUB=true
+          REQUEST_TEXT="$(cat topic.txt)" MINUTES="$(cat minutes.txt)" VOICE="$(cat voice.txt)" \
+            node make-plan.mjs
           node job.mjs scenes "$JOB_ID"
       - name: Voice and frame plan
         if: steps.fetch.outputs.skip != 'true'

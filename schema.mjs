@@ -8,7 +8,9 @@ export function validatePlan(p, minutes){
   if(p.voice!==undefined&&!['eg','sd'].includes(p.voice)) errs.push('voice must be eg or sd');
   if(p.gender!==undefined&&!['female','male'].includes(p.gender)) errs.push('gender must be female or male');
   if(!Array.isArray(p.scenes)) return [...errs,'scenes not an array'];
-  const min=Math.max(3,Math.round(minutes*2)), max=Math.max(6,Math.round(minutes*5)+2);
+  // About four scenes per minute, enforced: three to five per minute. A plan that ignores the
+  // requested length is how a two minute video came out nineteen seconds long.
+  const min=Math.max(3,Math.round(minutes*3)), max=Math.max(5,Math.round(minutes*5));
   if(p.scenes.length<min||p.scenes.length>max) errs.push(`scene count ${p.scenes.length} outside ${min}-${max}`);
   p.scenes.forEach((s,i)=>{
     const w=`scene ${i}`;

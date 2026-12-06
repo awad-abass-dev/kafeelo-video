@@ -6,6 +6,8 @@ import plan from './plan.json';
 loadFont({family: 'Cairo', url: staticFile('fonts/Cairo.ttf'), weight: '700'});
 loadFont({family: 'Cairo', url: staticFile('fonts/Cairo.ttf'), weight: '900'});
 
+// Same bidi guard as index.jsx: an @handle must not be reordered by the RTL paragraph.
+const iso=(t)=>{const x=String(t==null?'':t);return /[\u0600-\u06FF]/.test(x)?x:`\u2066${x}\u2069`;};
 const ACCENT = '#FF6B00';
 const BG = '#0A0A0A';
 const font = '"Cairo","Noto Sans Arabic",sans-serif';
@@ -47,7 +49,7 @@ const Scene = ({s}) => {
         <div style={{...base, opacity: fade, transform: `scale(${0.86 + 0.14 * pop})`}}>
           <div style={{fontSize: 200, fontWeight: 900, lineHeight: 1, letterSpacing: -4}}>{s.text}</div>
           <div style={{height: 16, width: `${sweep * 78}%`, background: ACCENT, margin: '26px auto 0', borderRadius: 8}} />
-          {s.sub && <div style={{fontSize: 62, fontWeight: 700, marginTop: 34, color: '#fff', opacity: sweep}}>{s.sub}</div>}
+          {s.sub && <div style={{fontSize: 62, fontWeight: 700, marginTop: 34, color: '#fff', opacity: sweep}}>{iso(s.sub)}</div>}
         </div>
       </AbsoluteFill>
     );
@@ -57,7 +59,7 @@ const Scene = ({s}) => {
       <AbsoluteFill style={{justifyContent: 'center', alignItems: 'center', padding: 80}}>
         <div style={{...base}}>
           <div style={{fontSize: s.text.length > 9 ? 108 : s.text.length > 6 ? 132 : 168, fontWeight: 900, color: ACCENT, transform: `scale(${0.9 + 0.1 * pop})`, lineHeight: 1.22, textShadow: `0 0 80px ${ACCENT}66`, whiteSpace: 'pre-wrap'}}>{s.text}</div>
-          {s.sub && <div style={{fontSize: 56, fontWeight: 700, marginTop: 46, opacity: fade}}>{s.sub}</div>}
+          {s.sub && <div style={{fontSize: 56, fontWeight: 700, marginTop: 46, opacity: fade}}>{iso(s.sub)}</div>}
         </div>
       </AbsoluteFill>
     );
@@ -67,7 +69,7 @@ const Scene = ({s}) => {
       <AbsoluteFill style={{justifyContent: 'center', alignItems: 'center', padding: 80}}>
         <div style={{...base}}>
           <div style={{display: 'inline-block', background: ACCENT, color: BG, fontSize: 86, fontWeight: 900, padding: '34px 74px', borderRadius: 100, transform: `scale(${0.9 + 0.1 * pop})`, boxShadow: `0 24px 70px ${ACCENT}55`}}>{s.text}</div>
-          {s.sub && <div style={{fontSize: 54, fontWeight: 700, marginTop: 46, letterSpacing: 3, opacity: fade}}>{s.sub}</div>}
+          {s.sub && <div style={{fontSize: 54, fontWeight: 700, marginTop: 46, letterSpacing: 3, opacity: fade}}>{iso(s.sub)}</div>}
         </div>
       </AbsoluteFill>
     );

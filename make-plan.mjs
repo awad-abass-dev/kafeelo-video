@@ -7,20 +7,46 @@ const req = process.env.REQUEST_TEXT || '';
 const minutes = Number(process.env.MINUTES || 3);
 const voice = process.env.VOICE || 'eg';
 const provider = process.env.PLAN_PROVIDER || 'stub';
+// The stub writes placeholder text. It may only ever produce a plumbing test, so it refuses to run
+// for anything that is not a smoke row: a customer must never receive "النقطة الأولى".
+if (provider === 'stub' && process.env.ALLOW_STUB !== 'true') {
+  console.error('refusing to plan with the stub provider: set PLAN_PROVIDER to a real model ' +
+    '(groq) and its key, or set ALLOW_STUB=true for a smoke row only');
+  process.exit(3);
+}
 
 const prompt = fs.readFileSync('prompt.md', 'utf8')
   .replaceAll('{MINUTES}', String(minutes))
   .replaceAll('{TOPIC}', req)
   .replaceAll('{SCENES}', String(Math.round(minutes * 4)));
 
+// The stub is for plumbing, never for a customer video. It still has to respect the row's length:
+// about four scenes per minute, with voice lines long enough to fill them. A fixed four scenes made
+// a two minute request come out nineteen seconds long.
 function stubPlan() {
   const topic = req.slice(0, 40) || 'موضوع';
-  return {title: topic, voice, gender: 'female', scenes: [
-    {type: 'title', text: topic, sub: 'كافيلو', voice: `أهلاً بيك. النهارده هنتكلم عن ${topic}.`},
-    {type: 'bullets', text: 'أهم النقط', items: ['النقطة الأولى', 'النقطة التانية', 'النقطة التالتة'], voice: 'خلينا نشوف أهم النقط في الموضوع ده.'},
-    {type: 'stat', text: '٣ دقايق', sub: 'وخلاص', voice: 'كل ده في تلات دقايق بس.'},
-    {type: 'outro', text: 'تابعنا', sub: '@Kafeeelo_bot', voice: 'تابعنا، وجرب كافيلو بنفسك.'},
-  ]};
+  const count = Math.max(3, Math.min(40, Math.round(minutes * 4)));
+  const lines = [
+    `أهلاً بيك في كافيلو. النهارده هنتكلم عن ${topic}، وهنشوف أهم حاجة تخليك تفهم الموضوع من أوله لآخره.`,
+    `خلينا نبدأ بأول نقطة، وهي إن ${topic} مش موضوع معقد زي ما الناس فاكرة. لو مسكت فيه خطوة خطوة هتلاقي كل حاجة واضحة قدامك.`,
+    'تاني حاجة، التنظيم هو الفرق كله. لما تعرف تبدأ منين وتوصل لفين، الوقت اللي بتضيعه بيقل والنتيجة بتبقى أحسن بكتير.',
+    'تالت حاجة، جرب بنفسك وما تخافش من الغلط. أول تجربة بتعلّمك أكتر من عشر شرح، والتجربة التانية بتبقى أسهل.',
+    'رابع حاجة، خد رأي حد تاني قبل ما تخلص. عين بره الموضوع بتشوف اللي إنت مش شايفه، وده بيوفر عليك وقت كبير.',
+    'وفي الآخر، خليك ماشي بخطة واضحة، وراجع اللي عملته كل فترة. اللي بيراجع بيكبر أسرع من اللي بيكرر نفس الغلطة.',
+  ];
+  const kinds = ['bullets', 'stat', 'quote'];
+  const scenes = [{type: 'title', text: topic, sub: 'كافيلو', voice: lines[0]}];
+  for (let i = 1; i < count - 1; i++) {
+    const kind = kinds[i % kinds.length];
+    const voice = lines[i % lines.length];
+    if (kind === 'bullets') scenes.push({type: 'bullets', text: 'أهم النقط', items: ['ابدأ بخطوة صغيرة', 'نظّم وقتك', 'راجع النتيجة'], voice});
+    else if (kind === 'stat') scenes.push({type: 'stat', text: 'خطوة واحدة', sub: 'بتفرق', voice});
+    else scenes.push({type: 'quote', text: 'اللي بيبدأ', sub: 'بيوصل', voice});
+  }
+  // No handle in the placeholder: the real bot handle has to be confirmed before it is printed on
+  // a customer's screen, and this stub must not invent one.
+  scenes.push({type: 'outro', text: 'تابعنا', sub: 'كافيلو', voice: 'تابعنا، وجرب كافيلو بنفسك. ابعتلنا رسالة واطلب فيديو عن أي حاجة.'});
+  return {title: topic, voice, gender: 'female', scenes};
 }
 
 async function callModel() {

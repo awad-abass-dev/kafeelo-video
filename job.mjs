@@ -112,6 +112,7 @@ async function jobRow(id) {
 function metaFor(job) {
   return {
     job_id: job.id,
+    session: String(job.session || ''),
     platform: job.platform || 'telegram',
     chat: String(job.chat || ''),
     voice: job.voice || 'eg',
@@ -140,6 +141,8 @@ async function fetchJob(id) {
   requireEnv(job.platform);
   // Write the destination before anything can fail, so a later fail() can still reach the customer.
   fs.writeFileSync('meta.json', JSON.stringify(metaFor(job)));
+  // A smoke row is the only thing the placeholder planner may touch.
+  if (/^smoke:/.test(String(job.session || ''))) fs.writeFileSync('smoke.txt', '1');
   if (!(await accountAllowed(job))) {
     await rpc('ya_video_fail', {p_key: WORKER_KEY, p_id: id, p_stage: 'unauthorized'});
     fs.writeFileSync('skip.txt', 'unauthorized');
