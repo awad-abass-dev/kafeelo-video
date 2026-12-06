@@ -30,6 +30,7 @@ jobs:
           pip install --quiet edge-tts
           npm ci
       - name: Fetch the job row
+        id: fetch
         env:
           JOB_ID: ${{ github.event.client_payload.job_id || github.event.inputs.job_id }}
           SB_URL: ${{ secrets.SB_URL }}
@@ -38,7 +39,9 @@ jobs:
         run: |
           echo fetch > stage.txt
           node job.mjs fetch "$JOB_ID"
+          if [ -f skip.txt ]; then echo "skip=true" >> "$GITHUB_OUTPUT"; fi
       - name: Voice and frame plan
+        if: steps.fetch.outputs.skip != 'true'
         env:
           JOB_ID: ${{ github.event.client_payload.job_id || github.event.inputs.job_id }}
           TTS_PROVIDER: ${{ vars.TTS_PROVIDER || 'edge' }}
@@ -46,10 +49,12 @@ jobs:
           echo tts > stage.txt
           node build.mjs scenes.json "$(cat minutes.txt)"
       - name: Render 1080p
+        if: steps.fetch.outputs.skip != 'true'
         run: |
           echo render > stage.txt
           npx remotion render index.jsx V out.mp4 --crf=28 --concurrency=4
       - name: Deliver to the customer and close the job
+        if: steps.fetch.outputs.skip != 'true'
         env:
           JOB_ID: ${{ github.event.client_payload.job_id || github.event.inputs.job_id }}
           SB_URL: ${{ secrets.SB_URL }}

@@ -53,10 +53,30 @@ function metaFor(job) {
   };
 }
 
+// Anyone holding the site's public key can create a job row, so before spending a render
+// minute check that the chat really belongs to an active account. Unverifiable = not rendered.
+async function accountAllowed(job) {
+  const wa = job.platform === 'whatsapp';
+  const fn = wa ? 'ya_gate2' : 'ya_gate_tg2';
+  const args = wa ? {p_phone: String(job.chat || '').replace(/\D/g, '')} : {p_chat: String(job.chat || '')};
+  try {
+    const r = rows(await rpc(fn, args))[0];
+    return !!(r && r.allowed === true);
+  } catch {
+    return false;
+  }
+}
+
 async function fetchJob(id) {
   const job = await jobRow(id);
   // Write the destination before anything can fail, so a later fail() can still reach the customer.
   fs.writeFileSync('meta.json', JSON.stringify(metaFor(job)));
+  if (!(await accountAllowed(job))) {
+    await rpc('ya_video_fail', {p_key: WORKER_KEY, p_id: id, p_stage: 'unauthorized'});
+    fs.writeFileSync('skip.txt', 'unauthorized');
+    console.log(`job ${id} refused: chat ${job.chat} on ${job.platform} is not an active account`);
+    return;
+  }
   if (!job.scenes) throw new Error('job has no scene plan');
   fs.writeFileSync('scenes.json', JSON.stringify(job.scenes));
   fs.writeFileSync('minutes.txt', String(job.minutes ?? 3));
@@ -188,9 +208,12 @@ async function fail(id) {
   const meta = job ? metaFor(job) : (cached && cached.job_id === id ? cached : null);
   let stage = process.env.STAGE || '';
   if (!stage) { try { stage = fs.readFileSync('stage.txt', 'utf8').trim(); } catch { /* no stage */ } }
+  // A refused job has no verified customer, so it is closed without any message.
+  const refused = stage === 'unauthorized';
   stage = Object.hasOwn(MESSAGES, stage) ? stage : 'default';
 
   await rpc('ya_video_fail', {p_key: WORKER_KEY, p_id: id, p_stage: stage});
+  if (refused) { console.log(`job ${id} refused, no notice sent`); return; }
   if (!meta || !meta.chat) { console.error('customer not notified: no destination'); return; }
   try { await notifyCustomer(meta, MESSAGES[stage]); }
   catch (e) { console.error(`customer notice failed: ${e.message}`); }

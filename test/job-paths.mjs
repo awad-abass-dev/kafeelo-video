@@ -1,7 +1,7 @@
 // Offline tests for job.mjs against a stand-in for Supabase RPC, Telegram and WhatsApp.
 import http from 'node:http';
 import {spawn} from 'node:child_process';
-import {mkdtempSync, writeFileSync, readFileSync, rmSync} from 'node:fs';
+import {mkdtempSync, writeFileSync, readFileSync, rmSync, existsSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import assert from 'node:assert/strict';
@@ -25,6 +25,7 @@ const server = http.createServer(async (req, res) => {
       if (state.missing) return json([]);
       return json([{...state.job, ...(state.patch || {})}]);
     }
+    if (fn === 'ya_gate_tg2' || fn === 'ya_gate2') return json(state.gate || {allowed: true, reason: 'ok'});
     if (fn === 'ya_video_done') { state.done = args; return json(null, 204); }
     if (fn === 'ya_video_fail') { state.failed = args; return json(null, 204); }
     return json({message: 'unknown rpc ' + fn}, 404);
@@ -57,7 +58,8 @@ function setup(over = {}) {
   state = {
     job: {id: 'j1', session: 'tg:555', platform: 'telegram', chat: '555', minutes: 1, voice: 'eg',
       status: 'queued', scenes: {title: 't', voice: 'eg', scenes: []}, message_id: null},
-    calls: [], videos: 0, uploads: 0, messages: [], waMessages: [], done: null, failed: null, ...over,
+    calls: [], videos: 0, uploads: 0, messages: [], waMessages: [], done: null, failed: null,
+    gate: {allowed: true, reason: 'ok'}, ...over,
   };
   const dir = mkdtempSync(path.join(tmpdir(), 'job-test-'));
   dirs.push(dir);
@@ -158,7 +160,27 @@ try {
   }
   passed++;
 
-  console.log(`PASS ${passed} groups: fetch, telegram deliver, post-delivery suppression, missing plan, whatsapp deliver, rejected send, stage messages`);
+  // 8. A chat that is not an active account is refused before any render work.
+  d = setup({gate: {allowed: false, reason: 'no_account'}});
+  r = await run(d, 'fetch');
+  assert.equal(r.code, 0, r.output);
+  assert.equal(readFileSync(path.join(d, 'skip.txt'), 'utf8'), 'unauthorized');
+  assert.equal(state.failed.p_stage, 'unauthorized');
+  assert.ok(!existsSync(path.join(d, 'scenes.json')));
+  r = await run(d, 'fail', {STAGE: 'unauthorized'});
+  assert.equal(r.code, 0, r.output);
+  assert.equal(state.messages.length, 0, 'a refused chat must not be messaged');
+  passed++;
+
+  // 9. An allowed account renders normally.
+  d = setup();
+  r = await run(d, 'fetch');
+  assert.equal(r.code, 0, r.output);
+  assert.ok(!existsSync(path.join(d, 'skip.txt')));
+  assert.ok(existsSync(path.join(d, 'scenes.json')));
+  passed++;
+
+  console.log(`PASS ${passed} groups: fetch, telegram deliver, post-delivery suppression, missing plan, whatsapp deliver, rejected send, stage messages, refused chat, allowed chat`);
 } finally {
   server.close();
   for (const dir of dirs) rmSync(dir, {recursive: true, force: true});
