@@ -195,14 +195,31 @@ try {
   assert.equal(state.calls.includes('ya_video_get'), false);
   passed++;
 
-  // 11. The preflight lists every name and reports the missing ones.
+  // 11. The preflight lists every name. A missing channel token is reported but does not stop a
+  //     job on the other channel; a missing base secret does.
   d = setup();
   r = await run(d, 'check', {WHATSAPP_TOKEN: ''});
-  assert.equal(r.code, 78);
+  assert.equal(r.code, 0, r.output);
   assert.ok(/MISSING\s+whatsapp\s+WHATSAPP_TOKEN/.test(r.output), r.output);
-  assert.ok(/ok\s+base\s+VIDEO_WORKER_KEY/.test(r.output), r.output);
+  assert.ok(/would stop at fetch/.test(r.output), r.output);
+  r = await run(d, 'check', {SB_KEY: ''});
+  assert.equal(r.code, 78);
+  assert.ok(/MISSING\s+base\s+SB_KEY/.test(r.output), r.output);
   r = await run(d, 'check');
   assert.equal(r.code, 0, r.output);
+  passed++;
+
+  // 11b. A WhatsApp job runs without a Telegram token; a Telegram job stops at fetch and names it.
+  d = setup({job: {id: 'j1', session: 'wa:555', platform: 'whatsapp', chat: '555', minutes: 1,
+    voice: 'eg', status: 'queued', scenes: {title: 't', voice: 'eg', scenes: []}, message_id: null}});
+  r = await run(d, 'fetch', {TELEGRAM_BOT_TOKEN: ''});
+  assert.equal(r.code, 0, r.output);
+  assert.ok(existsSync(path.join(d, 'scenes.json')), r.output);
+  d = setup();
+  r = await run(d, 'fetch', {TELEGRAM_BOT_TOKEN: ''});
+  assert.equal(r.code, 78, r.output);
+  assert.ok(/missing secret\(s\): TELEGRAM_BOT_TOKEN/.test(r.output), r.output);
+  assert.ok(!existsSync(path.join(d, 'scenes.json')), 'nothing renders for a channel it cannot send on');
   passed++;
 
   // 12. A delivery reports exactly one 'delivered' outcome to the site, with the shared key and
@@ -226,6 +243,15 @@ try {
   assert.equal(state.hooks.length, 1);
   assert.equal(state.hooks[0].body.outcome, 'failed');
   assert.equal(state.hooks[0].body.stage, 'render');
+  assert.equal(state.failed, null, 'the site closes the row when the hook took the report');
+  passed++;
+
+  // 13b. A hook that is down falls back to ya_video_fail, so the row cannot stick at rendering.
+  d = setup({hookDown: true});
+  await run(d, 'fetch');
+  r = await run(d, 'fail', {STAGE: 'render', SITE_HOOK_URL: base + '/hook', SITE_HOOK_KEY: 'hk'});
+  assert.equal(r.code, 0, r.output);
+  assert.equal(state.failed.p_stage, 'render');
   passed++;
 
   // 14. A site hook that is down never fails a job the customer already received.
@@ -246,7 +272,7 @@ try {
   assert.ok(/site hook not configured/.test(r.output), r.output);
   passed++;
 
-  console.log(`PASS ${passed} groups: fetch, telegram deliver, post-delivery suppression, missing plan, whatsapp deliver, rejected send, stage messages, refused chat, allowed chat, named missing secret, preflight, site hook delivered, site hook failed, hook down, hook off`);
+  console.log(`PASS ${passed} groups: fetch, telegram deliver, post-delivery suppression, missing plan, whatsapp deliver, rejected send, stage messages, refused chat, allowed chat, named missing secret, preflight, channel-specific secrets, site hook delivered, site hook failed, hook down, hook off, hook-down fallback`);
 } finally {
   server.close();
   for (const dir of dirs) rmSync(dir, {recursive: true, force: true});

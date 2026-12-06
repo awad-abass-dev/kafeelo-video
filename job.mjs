@@ -39,14 +39,23 @@ function requireEnv(platform) {
   }
 }
 
+// The preflight cannot know a job's platform before it reads the row, so only the base secrets
+// stop it here. A missing channel token stops the run at fetch, naming itself, and only for a job
+// on that channel: a WhatsApp job must not be blocked by an absent Telegram token.
 function checkConfig() {
   const rowsOut = [];
   for (const [group, names] of Object.entries(REQUIRED)) {
     for (const n of names) rowsOut.push([group, n, !!process.env[n]]);
   }
   for (const [g, n, ok] of rowsOut) console.log(`${ok ? 'ok     ' : 'MISSING'} ${g.padEnd(9)} ${n}`);
-  const bad = rowsOut.filter((r) => !r[2]).length;
-  if (bad) { console.log(`\n${bad} missing`); process.exitCode = 78; return; }
+  const baseMissing = rowsOut.filter((r) => !r[2] && r[0] === 'base');
+  const channelMissing = rowsOut.filter((r) => !r[2] && r[0] !== 'base');
+  if (baseMissing.length) { console.log(`\n${baseMissing.length} missing (base)`); process.exitCode = 78; return; }
+  if (channelMissing.length) {
+    console.log(`\nbase present; a ${channelMissing.map((r) => r[0]).join('/')} job would stop at fetch ` +
+      `until ${channelMissing.map((r) => r[1]).join(', ')} is set`);
+    return;
+  }
   console.log('\nall present');
 }
 
@@ -74,7 +83,7 @@ async function rpc(fn, args) {
 // One POST per job outcome. No chat id, no phone, no text: the site already holds the row.
 // A hook failure is logged and never fails the job, because the customer already has the video.
 async function reportOutcome(payload) {
-  if (!SITE_HOOK_URL || !SITE_HOOK_KEY) { console.log('site hook not configured; outcome not reported'); return; }
+  if (!SITE_HOOK_URL || !SITE_HOOK_KEY) { console.log('site hook not configured; outcome not reported'); return false; }
   try {
     const r = await fetch(SITE_HOOK_URL, {
       method: 'POST',
@@ -84,8 +93,10 @@ async function reportOutcome(payload) {
     });
     if (!r.ok) throw new Error('hook ' + r.status);
     console.log(`site hook: ${payload.outcome} reported`);
+    return true;
   } catch (e) {
     console.error(`site hook failed: ${e.message}`);
+    return false;
   }
 }
 
@@ -125,6 +136,8 @@ async function accountAllowed(job) {
 async function fetchJob(id) {
   requireEnv();
   const job = await jobRow(id);
+  // Now the platform is known, so a missing token for THIS channel stops the run by name.
+  requireEnv(job.platform);
   // Write the destination before anything can fail, so a later fail() can still reach the customer.
   fs.writeFileSync('meta.json', JSON.stringify(metaFor(job)));
   if (!(await accountAllowed(job))) {
@@ -270,11 +283,13 @@ async function fail(id) {
   const refused = stage === 'unauthorized';
   stage = Object.hasOwn(MESSAGES, stage) ? stage : 'default';
 
-  await rpc('ya_video_fail', {p_key: WORKER_KEY, p_id: id, p_stage: stage});
-  // Every stage except unauthorized means the customer was charged at request time and got
-  // nothing, so the site has a refund to make. It reads the stage and decides.
-  await reportOutcome({job_id: id, outcome: 'failed', stage, platform: meta ? meta.platform : null,
-    minutes: meta ? meta.minutes : null});
+  // The site owns the row and the refund, so it closes the row from this report. ya_video_fail is
+  // only the fallback that keeps a row from sticking at 'rendering' when the hook is unavailable;
+  // it has no refund path, which is why it is not the first choice.
+  const reported = await reportOutcome({job_id: id, outcome: 'failed', stage,
+    platform: meta ? meta.platform : null, minutes: meta ? meta.minutes : null});
+  if (reported) console.log(`row ${id} left to the site to close and settle`);
+  else await rpc('ya_video_fail', {p_key: WORKER_KEY, p_id: id, p_stage: stage});
   if (refused) { console.log(`job ${id} refused, no notice sent`); return; }
   if (!meta || !meta.chat) { console.error('customer not notified: no destination'); return; }
   try { await notifyCustomer(meta, MESSAGES[stage]); }

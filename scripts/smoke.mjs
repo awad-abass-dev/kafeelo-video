@@ -32,6 +32,7 @@ const flag = (name, dflt) => {
   return i >= 0 && args[i + 1] && !args[i + 1].startsWith('--') ? args[i + 1] : dflt;
 };
 const dry = args.includes('--dry-run');
+const jobId = flag('job-id', '');
 const notified = args.includes('--confirm-notified');
 const windowEvidence = flag('window-open', '');
 
@@ -41,8 +42,9 @@ const topic = flag('topic', '');
 const minutes = Number(flag('minutes', '1'));
 const voice = flag('voice', 'eg');
 
-if (!chat || !topic) {
-  console.error('usage: node scripts/smoke.mjs --chat <id> --topic <subject> [--platform whatsapp|telegram] [--minutes 1] [--voice eg|sd] [--dry-run]');
+if (!jobId && (!chat || !topic)) {
+  console.error('usage: node scripts/smoke.mjs --job-id <id> | --chat <id> --topic <subject> ' +
+    '[--platform whatsapp|telegram] [--minutes 1] [--voice eg|sd] [--dry-run]');
   process.exit(64);
 }
 if (!dry && !notified) {
@@ -54,8 +56,33 @@ if (!dry && platform === 'whatsapp' && !windowEvidence) {
     'so the send cannot land outside the 24 hour window.');
   process.exit(64);
 }
-if (!dry && !SB_KEY) { console.error('missing SB_KEY'); process.exit(78); }
+if (!dry && !jobId && !SB_KEY) { console.error('missing SB_KEY'); process.exit(78); }
 if (!dry && !TOKEN) { console.error('missing GITHUB_TOKEN (Contents: write on the render repo)'); process.exit(78); }
+
+async function dispatchRender(id) {
+  const d = await fetch(`https://api.github.com/repos/${REPO}/dispatches`, {
+    method: 'POST',
+    headers: {Authorization: `Bearer ${TOKEN}`, Accept: 'application/vnd.github+json', 'Content-Type': 'application/json'},
+    body: JSON.stringify({event_type: 'render', client_payload: {job_id: id}}),
+    signal: AbortSignal.timeout(20000),
+  });
+  if (d.status !== 204) {
+    console.error(`dispatch ${d.status}. The row is queued and will block that chat until someone ` +
+      `closes it: tell the site, which owns the row.`);
+    process.exit(1);
+  }
+  console.log(`dispatched. runs: https://github.com/${REPO}/actions`);
+}
+
+// The site creates every row now, so this is the normal path: it hands over a job id and the
+// worker only dispatches. Creating a row here is kept for a manual check on a non-production chat.
+if (jobId) {
+  if (dry) { console.log(JSON.stringify({dispatch: {repo: REPO, event_type: 'render', client_payload: {job_id: jobId}}}, null, 2)); process.exit(0); }
+  if (!TOKEN) { console.error('missing GITHUB_TOKEN (Contents: write on the render repo)'); process.exit(78); }
+  console.log(`dispatching the row the site created: ${jobId}`);
+  await dispatchRender(jobId);
+  process.exit(0);
+}
 
 const newRow = {
   url: `${SB_URL}/rest/v1/rpc/ya_video_new`,
@@ -103,16 +130,5 @@ if (chargedLike.length) {
 }
 console.log(`row ${row.id} queued, ${row.minutes} min, no charge reported`);
 
-const d = await fetch(`https://api.github.com/repos/${REPO}/dispatches`, {
-  method: 'POST',
-  headers: {Authorization: `Bearer ${TOKEN}`, Accept: 'application/vnd.github+json', 'Content-Type': 'application/json'},
-  body: JSON.stringify({event_type: 'render', client_payload: {job_id: row.id}}),
-  signal: AbortSignal.timeout(20000),
-});
-if (d.status !== 204) {
-  console.error(`dispatch ${d.status}. The row is queued and will block that chat until it is closed: ` +
-    `call ya_video_fail with the worker key and this id.`);
-  process.exit(1);
-}
-console.log(`dispatched. runs: https://github.com/${REPO}/actions`);
-console.log(`watch the row: status should reach done. If it fails, stage says where.`);
+await dispatchRender(row.id);
+console.log(`the site owns the row from here: it reads status, stage, error and message id back.`);
