@@ -22,6 +22,14 @@ const server = http.createServer(async (req, res) => {
     res.writeHead(200, {'Content-Type': 'audio/wav'});
     return res.end(WAV);
   }
+  if (mode === '429') {
+    res.writeHead(429, {'Content-Type': 'application/json', 'Retry-After': '25'});
+    return res.end('{"ok":false,"error":"tts_429","detail":"generate_content_free_tier_requests exceeded"}');
+  }
+  if (mode === 'json200') {
+    res.writeHead(200, {'Content-Type': 'application/json'});
+    return res.end('{"ok":false,"error":"tts_429"}');
+  }
   res.writeHead(500, {'Content-Type': 'application/json'});
   res.end('{"ok":false,"error":"boom"}');
 });
@@ -56,6 +64,28 @@ await check('site provider reports the endpoint status instead of a silent empty
   mode = 'ok';
 });
 
+await check('a 429 carries the status, the code and the wait the endpoint asked for', async () => {
+  mode = '429';
+  const e = await synth('site', 'نص', path.join(dir, 's2.mp3'), {voice: 'eg'}).then(() => null, (x) => x);
+  eq(e && e.status, 429, 'status');
+  eq(e && e.code, 'tts_429', 'code');
+  eq(e && e.retryable, true, 'worth waiting out');
+  eq(e && e.retryAfterMs, 25000, 'Retry-After in ms');
+  eq(/generate_content_free_tier_requests/.test(e.message), true, 'the body is still in the message for a human');
+  eq(seen.body.text, 'نص', 'the scene line was sent');
+  mode = 'ok';
+});
+
+await check('a 200 carrying json is refused instead of written as a broken audio file', async () => {
+  mode = 'json200';
+  const e = await synth('site', 'نص', path.join(dir, 's3.mp3'), {voice: 'eg'}).then(() => null, (x) => x);
+  eq(e && e.status, 200, 'status');
+  eq(e && e.code, 'tts_429', 'code');
+  eq(e && e.retryable, true, 'a quota answer in a 200 is still a wait');
+  eq(fs.existsSync(path.join(dir, 's3.mp3')), false, 'nothing written');
+  mode = 'ok';
+});
+
 await check('site provider names the missing url', async () => {
   delete process.env.SITE_TTS_URL;
   const msg = await synth('site', 'نص', out, {voice: 'eg'}).then(() => 'no throw', (e) => e.message);
@@ -71,12 +101,14 @@ await check('none still means on-screen text only', async () => {
   eq(await synth('none', 'نص', out, {voice: 'eg'}), null, 'returns null');
 });
 
-await check('build.mjs still defaults to edge and passes a style through', () => {
+await check('build.mjs still defaults to edge, passes a style through, and speaks through the resilient seam', () => {
   const b = fs.readFileSync(path.resolve('build.mjs'), 'utf8');
   if (!b.includes("TTS_PROVIDER||'edge'")) throw new Error('edge is no longer the default provider');
   if (!b.includes('style:plan.style||process.env.TTS_STYLE')) throw new Error('style is not passed to the provider');
+  if (!b.includes('speakAll')) throw new Error('build.mjs no longer paces, retries and falls back');
+  if (!b.includes("writeFileSync('speech.json'")) throw new Error('the per-scene provider record is not written');
 });
 
 server.close();
 if (fails.length) { console.error('FAIL\n' + fails.join('\n')); process.exit(1); }
-console.log(`PASS ${pass} groups: provider list, site audio written, endpoint status surfaced, missing url named, unknown provider named, none, edge default`);
+console.log(`PASS ${pass} groups: provider list, site audio written, endpoint status surfaced, 429 fields, json-in-200 refused, missing url named, unknown provider named, none, edge default and resilient seam`);

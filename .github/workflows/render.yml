@@ -71,9 +71,18 @@ jobs:
           node job.mjs scenes "$JOB_ID"
       - name: Voice and frame plan
         if: steps.fetch.outputs.skip != 'true'
+        # Everything the site's speech route needs is already here, so switching voice is one repo
+        # variable (TTS_PROVIDER=site) and no code change. Until then edge stays the provider.
         env:
           JOB_ID: ${{ github.event.client_payload.job_id || github.event.inputs.job_id }}
           TTS_PROVIDER: ${{ vars.TTS_PROVIDER || 'edge' }}
+          TTS_FALLBACK_PROVIDER: ${{ vars.TTS_FALLBACK_PROVIDER || 'edge' }}
+          SITE_TTS_URL: ${{ vars.SITE_TTS_URL || 'https://sanad-gilt-nine.vercel.app/api/video/tts' }}
+          SITE_HOOK_KEY: ${{ secrets.SITE_HOOK_KEY }}
+          VIDEO_WORKER_KEY: ${{ secrets.VIDEO_WORKER_KEY }}
+          TTS_MAX_ATTEMPTS: ${{ vars.TTS_MAX_ATTEMPTS || '4' }}
+          TTS_BACKOFF_MS: ${{ vars.TTS_BACKOFF_MS || '10000' }}
+          TTS_MIN_INTERVAL_MS: ${{ vars.TTS_MIN_INTERVAL_MS || '6000' }}
         run: |
           echo tts > stage.txt
           node build.mjs scenes.json "$(cat minutes.txt)"

@@ -248,6 +248,9 @@ async function sendViaSite(meta, bytes) {
       });
       const text = await r.text();
       if (r.ok) {
+        // The site's own answer is the only evidence of what it did, so quote it here. It carries a
+        // message id, never customer text, so it is safe in the run log of a public repo.
+        console.log(`site deliver: ${r.status} ${text.slice(0, 200)}`);
         let j = null;
         try { j = JSON.parse(text); } catch { /* a plain 200 is enough */ }
         return (j && (j.message_id || j.id)) || 'site-delivered';

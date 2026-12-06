@@ -78,26 +78,33 @@ the chat id as `p_phone` on Telegram would charge nothing and look like a succes
 | `.github/workflows/render.yml` | `workflow_dispatch` and `repository_dispatch` (type `render`) |
 | `build.mjs`, `make-plan.mjs`, `schema.mjs`, `prompt.md` | plan, validate, voice, render |
 | `index.jsx`, `brand.jsx` | 1920x1080 and 1080x1080 compositions |
-| `tts/index.mjs` | voice switch: edge (default), none, gemini (paid tier only) |
+| `tts/index.mjs` | voice switch: edge (default), site (`/api/video/tts`), none |
+| `tts/speak.mjs` | pacing, backoff retries, fallback, per-scene provider record |
 | `supabase/video-2026-12-06.sql` | the table and functions above (already live) |
 | `integration/kafeelo/lib/video.js` | drop-in for the private repo: request parser, startVideo, customer texts |
 | `integration/kafeelo/lib/credit.js` | drop-in: `spendForVideo` over `ya_spend`, and the credit messages |
 | `integration/kafeelo/PATCH.md` | install checklist, the two exact webhook hunks, the refund endpoint contract |
-| `test/job-paths.mjs` | 15 offline groups: every job path plus the site hook |
+| `test/job-paths.mjs` | 25 offline groups: every job path plus the site hook |
+| `test/tts-resilience.mjs` | 13 offline groups: pacing, retry, fallback, summary |
+| `test/schema-speech.mjs` | the spoken-length band, edge cases included |
+| `test/tts-providers.mjs` | the provider seam against a fake endpoint |
 | `test/credit-paths.mjs` | 9 groups: the charge path, including the ok-but-charged-zero trap |
 | `test/request-parse.mjs` | 15 cases: phrasings that start a video, mentions that must not |
 | `test/plan-site.mjs` | 5 groups: the planner client against a stand-in for the site endpoint |
 | `scripts/smoke.mjs` | one-command pipeline smoke test: creates a row, dispatches it, never charges |
 | `.github/workflows/render.yml` | also keeps the rendered clip as a workflow artifact for 7 days |
 
-Run all three tests with `node test/job-paths.mjs && node test/credit-paths.mjs && node test/request-parse.mjs`.
-They need no network, no key and no customer.
+Run every offline test with
+`for t in test/*.mjs; do node "$t" || break; done` (all of them but `test/plan-site.mjs` need no
+network, no key and no customer; `plan-site` runs against a local stand-in).
 
 ## Env vars, and where each one goes
 
 Worker repo secrets (`awad-abass-dev/kafeelo-video`): `SB_URL`, `SB_KEY` (the publishable key),
 `VIDEO_WORKER_KEY`, `TELEGRAM_BOT_TOKEN`, `WHATSAPP_TOKEN`, `WHATSAPP_PHONE_ID`.
-Optional variables: `TTS_PROVIDER`, `SITE_HOOK_URL`, `SITE_HOOK_KEY`.
+Optional variables: `TTS_PROVIDER`, `TTS_FALLBACK_PROVIDER`, `SITE_HOOK_URL`, `SITE_HOOK_KEY`,
+`SITE_TTS_URL`, `TTS_MAX_ATTEMPTS`, `TTS_BACKOFF_MS`, `TTS_MIN_INTERVAL_MS`. All of them are
+wired into the workflow with defaults, so switching voice is one repo variable.
 
 Vercel envs for the site (private repo): `VIDEO_GITHUB_TOKEN` (fine-grained, Contents: write on
 `awad-abass-dev/kafeelo-video` only), `VIDEO_WORKER_KEY` (the webhook closes rows too), optionally

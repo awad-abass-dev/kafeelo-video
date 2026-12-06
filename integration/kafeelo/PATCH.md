@@ -165,7 +165,7 @@ Requirements on the site side:
 - Answer 200 with `{ok:true}`, or 409 when it was already processed. Any other status makes the
   worker log the failure and carry on; the customer's delivery is never undone by a hook error.
 
-## Speech: POST /api/video/tts (not built yet, contract agreed)
+## Speech: POST /api/video/tts (route live; worker calls it per scene, switch still held)
 
 The worker holds no speech key, same as the plan step. It calls the site once per scene.
 
@@ -191,3 +191,30 @@ Notes for the site side:
 Worker side, already in place: `TTS_PROVIDER=site` selects it, `SITE_TTS_URL` must be set,
 `SITE_HOOK_KEY` or `VIDEO_WORKER_KEY` is the auth. `TTS_PROVIDER=edge` remains the free fallback,
 `none` renders on-screen text only.
+
+### What the worker does when the endpoint refuses (tts/speak.mjs)
+
+The route runs on a free tier, so `tts_429` after a short burst is expected, not exceptional. A paid
+job must still come back with audio:
+
+- Calls are paced (`TTS_MIN_INTERVAL_MS`, default 6000) so a burst never leaves the runner. Only the
+  `site` provider is paced; free edge-tts has no quota and is not slowed down.
+- A 408, a 429 or any 5xx is retried with exponential backoff (`TTS_BACKOFF_MS`, default 10000,
+  doubling, `TTS_BACKOFF_MAX_MS` cap, 25% jitter) up to `TTS_MAX_ATTEMPTS` (default 4). A
+  `Retry-After` header, or `retry_after` in the body, wins over the backoff.
+- A 4xx that is not 408 or 429 is a bad request and falls back at once instead of burning minutes.
+- When the endpoint has refused for good, the fallback (`TTS_FALLBACK_PROVIDER`, default edge)
+  speaks that scene and every later one, so the run degrades in voice instead of failing.
+- Each scene records the provider that spoke it in `speech.json`, and the step summary prints
+  `speech: site 6/8, edge 2/8 (fallback 2/8 = 25%)`, so the fallback rate is visible afterwards.
+- Logs carry status and code only, never the response body: the run log of a public repo is public
+  and a body can echo the scene's text.
+
+### Open: the shape may become one call per video
+
+The free tier allows ten requests per day per model, which a per-scene client spends on two videos.
+The site is expected to accept a single narration (up to 2,500 characters) and the worker to split
+the returned audio into scenes on character-proportional boundaries snapped to the nearest silence.
+The retry and fallback rules above still apply, but the attempt budget has to drop to one retry,
+because each attempt spends a tenth of the day. Not written yet: waiting on the site's confirmed
+body. Until then `TTS_PROVIDER` stays `edge`.

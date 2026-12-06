@@ -317,6 +317,21 @@ try {
   assert.equal(state.delivers[0].body.platform, 'telegram');
   assert.equal(state.done.p_message_id, 'site-777');
   assert.equal(state.videos, 0, 'no direct send when the site delivers');
+  assert.ok(/site deliver: 200 .*site-777/.test(r.output), 'the site answer is quoted in the log: ' + r.output);
+  passed++;
+
+  // 16b. WhatsApp goes through the same site route, and the worker uploads nothing itself.
+  d = setup({job: {id: 'j1', session: 'wa:2011', platform: 'whatsapp', chat: '2011', minutes: 2,
+    voice: 'sd', status: 'queued', scenes: {title: 't', voice: 'sd', scenes: []}, message_id: null}});
+  await run(d, 'fetch');
+  r = await run(d, 'deliver', {SITE_DELIVER_URL: base + '/deliver'});
+  assert.equal(r.code, 0, r.output);
+  assert.equal(state.delivers.length, 1, r.output);
+  assert.equal(state.delivers[0].body.platform, 'whatsapp');
+  assert.equal(state.delivers[0].body.id, 'j1');
+  assert.equal(state.uploads, 0, 'the site sends, so no WhatsApp media upload here');
+  assert.equal(state.waMessages.length, 0);
+  assert.equal(state.done.p_message_id, 'site-777');
   passed++;
 
   // 17. A 5xx is retried once, then the run fails loudly.
@@ -346,7 +361,7 @@ try {
   assert.equal(state.delivers.length, 0);
   passed++;
 
-  console.log(`PASS ${passed} groups: fetch, telegram deliver, post-delivery suppression, topic without a plan, plan stored, whatsapp deliver, rejected send, stage messages, refused chat, duplicate dispatch no-op, stuck row recovers, allowed chat, named missing secret, preflight, channel-specific secrets, site hook delivered, site hook failed, hook down, hook off, hook-down fallback, site delivery, deliver retry, deliver 4xx, missing run reference`);
+  console.log(`PASS ${passed} groups: fetch, telegram deliver, post-delivery suppression, topic without a plan, plan stored, whatsapp deliver, rejected send, stage messages, refused chat, duplicate dispatch no-op, stuck row recovers, allowed chat, named missing secret, preflight, channel-specific secrets, site hook delivered, site hook failed, hook down, hook off, hook-down fallback, site delivery on telegram, site delivery on whatsapp, deliver retry, deliver 4xx, missing run reference`);
 } finally {
   server.close();
   for (const dir of dirs) rmSync(dir, {recursive: true, force: true});
