@@ -187,6 +187,25 @@ try {
   assert.equal(state.messages.length, 0, 'a refused chat must not be messaged');
   passed++;
 
+  // 8b. A second dispatch for a job that already delivered renders nothing and sends nothing.
+  d = setup({job: {id: 'j1', session: 'tg:555', platform: 'telegram', chat: '555', minutes: 1,
+    voice: 'eg', status: 'done', scenes: {title: 't', voice: 'eg', scenes: []}, message_id: '4242'}});
+  r = await run(d, 'fetch');
+  assert.equal(r.code, 0, r.output);
+  assert.equal(readFileSync(path.join(d, 'skip.txt'), 'utf8'), 'already-done');
+  assert.equal(existsSync(path.join(d, 'scenes.json')), false, 'a duplicate dispatch must not re-render');
+  assert.equal(state.videos, 0);
+  passed++;
+
+  // 8c. A row left at rendering is the recovery path: it is not skipped.
+  d = setup({job: {id: 'j1', session: 'tg:555', platform: 'telegram', chat: '555', minutes: 1,
+    voice: 'eg', status: 'rendering', scenes: {title: 't', voice: 'eg', scenes: []}, message_id: null}});
+  r = await run(d, 'fetch');
+  assert.equal(r.code, 0, r.output);
+  assert.ok(!existsSync(path.join(d, 'skip.txt')), 'a stuck row must be able to recover');
+  assert.ok(existsSync(path.join(d, 'scenes.json')));
+  passed++;
+
   // 9. An allowed account renders normally.
   d = setup();
   r = await run(d, 'fetch');
@@ -280,7 +299,7 @@ try {
   assert.ok(/site hook not configured/.test(r.output), r.output);
   passed++;
 
-  console.log(`PASS ${passed} groups: fetch, telegram deliver, post-delivery suppression, topic without a plan, plan stored, whatsapp deliver, rejected send, stage messages, refused chat, allowed chat, named missing secret, preflight, channel-specific secrets, site hook delivered, site hook failed, hook down, hook off, hook-down fallback`);
+  console.log(`PASS ${passed} groups: fetch, telegram deliver, post-delivery suppression, topic without a plan, plan stored, whatsapp deliver, rejected send, stage messages, refused chat, duplicate dispatch no-op, stuck row recovers, allowed chat, named missing secret, preflight, channel-specific secrets, site hook delivered, site hook failed, hook down, hook off, hook-down fallback`);
 } finally {
   server.close();
   for (const dir of dirs) rmSync(dir, {recursive: true, force: true});

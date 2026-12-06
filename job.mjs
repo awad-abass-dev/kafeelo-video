@@ -141,6 +141,15 @@ async function fetchJob(id) {
   requireEnv(job.platform);
   // Write the destination before anything can fail, so a later fail() can still reach the customer.
   fs.writeFileSync('meta.json', JSON.stringify(metaFor(job)));
+  // A dispatch that arrives twice must not render or send twice. The site retries a dispatch that
+  // looks stuck, and the workflow serialises runs per job id, so a second run for a job that
+  // already delivered is a no-op here. 'rendering' is not skipped: that is the recovery path for a
+  // run that died halfway.
+  if (job.message_id || ['done', 'delivered'].includes(String(job.status || ''))) {
+    fs.writeFileSync('skip.txt', 'already-done');
+    console.log(`job ${id} already delivered (status ${job.status}, message ${job.message_id || 'none'}); nothing to do`);
+    return;
+  }
   // A smoke row is the only thing the placeholder planner may touch.
   if (/^smoke:/.test(String(job.session || ''))) fs.writeFileSync('smoke.txt', '1');
   if (!(await accountAllowed(job))) {
