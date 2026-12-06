@@ -35,6 +35,11 @@ sends the file back on the same channel. No manual step.
 | `WHATSAPP_TOKEN` | repo secret | WhatsApp Cloud API token |
 | `WHATSAPP_PHONE_ID` | repo secret | WhatsApp phone number id |
 | `TTS_PROVIDER` | repo variable | `edge` (default), `none`, or `gemini` |
+| `CREDIT_RPC` | repo variable | the balance/ledger function; charge stays off until it and the next line are set |
+| `CREDIT_COST_PER_MINUTE` | repo variable | credits per video minute |
+
+Run `node job.mjs check` to see every secret by name with present or missing, without printing
+any value. The workflow runs it first, so a missing secret fails in seconds and says which one.
 
 This repo is public: never put customer text in a workflow input or a log line.
 
