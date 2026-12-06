@@ -228,8 +228,17 @@ async function sendVideo(meta, caption) {
   return tgSendVideo(meta.chat, caption);
 }
 
-// The site downloads the asset and sends it on the row's own chat. Retried once, because the site
-// keys the call on job_id; a 4xx is not retried, since it will fail the same way again.
+// Waits before each attempt at the site's deliver route. A 409 means the site is already sending
+// this job, which is exactly what a retry overlapping the first attempt looks like, so it is waited
+// out rather than treated as a refusal: on 2026-12-06 14:54 a single 409 {"error":"in_progress"}
+// failed a run whose video was fine.
+const DELIVER_WAITS = (process.env.SITE_DELIVER_RETRY_MS || '0,5000,15000')
+  .split(',').map((n) => Number(n)).filter((n) => Number.isFinite(n) && n >= 0);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const retryableStatus = (s) => s === 408 || s === 409 || s === 429 || s >= 500;
+
+// The site downloads the asset and sends it on the row's own chat. The site keys the call on job_id,
+// so a repeat is safe there; anything that is not a waitable status is a real refusal and stops.
 async function sendViaSite(meta, bytes) {
   if (!RUN_ID && !ARTIFACT_ID) {
     throw new Error('SITE_DELIVER_URL is set but neither GITHUB_RUN_ID nor ARTIFACT_ID is available');
@@ -237,7 +246,8 @@ async function sendViaSite(meta, bytes) {
   const body = JSON.stringify({id: meta.job_id, run_id: RUN_ID, artifact_id: ARTIFACT_ID,
     platform: meta.platform, minutes: meta.minutes, bytes});
   let lastErr;
-  for (let attempt = 0; attempt < 2; attempt++) {
+  for (let attempt = 0; attempt < DELIVER_WAITS.length; attempt++) {
+    if (DELIVER_WAITS[attempt]) await sleep(DELIVER_WAITS[attempt]);
     try {
       const r = await fetch(SITE_DELIVER_URL, {
         method: 'POST',
@@ -256,7 +266,8 @@ async function sendViaSite(meta, bytes) {
         return (j && (j.message_id || j.id)) || 'site-delivered';
       }
       lastErr = new Error(`deliver endpoint ${r.status}: ${text.slice(0, 200)}`);
-      if (r.status < 500) break;
+      if (!retryableStatus(r.status)) break;
+      if (attempt < DELIVER_WAITS.length - 1) console.log(`${lastErr.message}; retrying in ${DELIVER_WAITS[attempt + 1]}ms`);
     } catch (e) {
       lastErr = e;
     }

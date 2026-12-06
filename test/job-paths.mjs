@@ -43,7 +43,13 @@ const server = http.createServer(async (req, res) => {
   }
   if (p === '/deliver') {
     state.delivers.push({body: JSON.parse(body.toString() || '{}'), key: req.headers['x-video-worker']});
-    if (state.deliverStatus && state.deliverStatus !== 200) return json({error: 'nope'}, state.deliverStatus);
+    // deliverFailFirst lets a test fail the first N calls and then succeed, which is what a 409
+    // "in_progress" from the site looks like when it clears on its own.
+    if (state.deliverStatus && state.deliverStatus !== 200) {
+      if (!state.deliverFailFirst || state.delivers.length <= state.deliverFailFirst) {
+        return json({ok: false, error: 'in_progress'}, state.deliverStatus);
+      }
+    }
     return json({ok: true, message_id: 'site-777'});
   }
   if (p === '/hook') {
@@ -86,7 +92,7 @@ function run(cwd, cmd, extra = {}) {
     const p = spawn(process.execPath, [script, cmd, 'j1'], {
       cwd,
       env: {...process.env, SB_URL: base, SB_KEY: 'sb_publishable_test', VIDEO_WORKER_KEY: 'wk',
-        GITHUB_RUN_ID: '47644105082',
+        GITHUB_RUN_ID: '47644105082', SITE_DELIVER_RETRY_MS: '0,10,20',
         TELEGRAM_BOT_TOKEN: 'tg', TG_API_BASE: base, WHATSAPP_TOKEN: 'wa', WHATSAPP_PHONE_ID: 'PN1',
         GRAPH_BASE: base, ...extra},
     });
@@ -334,14 +340,33 @@ try {
   assert.equal(state.done.p_message_id, 'site-777');
   passed++;
 
-  // 17. A 5xx is retried once, then the run fails loudly.
+  // 16c. A 409 that clears on its own is retried and the delivery lands.
+  d = setup({deliverStatus: 409, deliverFailFirst: 1});
+  await run(d, 'fetch');
+  r = await run(d, 'deliver', {SITE_DELIVER_URL: base + '/deliver'});
+  assert.equal(r.code, 0, r.output);
+  assert.equal(state.delivers.length, 2, 'the second attempt went through');
+  assert.equal(state.done.p_message_id, 'site-777');
+  passed++;
+
+  // 17. A 5xx is waited out across the whole retry budget, then the run fails loudly.
   d = setup({deliverStatus: 500});
   await run(d, 'fetch');
   r = await run(d, 'deliver', {SITE_DELIVER_URL: base + '/deliver'});
   assert.equal(r.code, 1, r.output);
-  assert.equal(state.delivers.length, 2, 'one retry, no more');
+  assert.equal(state.delivers.length, 3, 'three attempts, no more');
   assert.ok(/deliver endpoint 500/.test(r.output), r.output);
   assert.equal(state.videos, 0);
+  passed++;
+
+  // 17b. A 409 means the site is already sending this job: wait it out instead of failing a run
+  //      whose video is fine.
+  d = setup({deliverStatus: 409});
+  await run(d, 'fetch');
+  r = await run(d, 'deliver', {SITE_DELIVER_URL: base + '/deliver'});
+  assert.equal(r.code, 1, r.output);
+  assert.equal(state.delivers.length, 3, 'a 409 is retried, not treated as a refusal');
+  assert.ok(/deliver endpoint 409/.test(r.output), r.output);
   passed++;
 
   // 18. A 4xx is not retried: it will fail the same way again.
@@ -361,7 +386,7 @@ try {
   assert.equal(state.delivers.length, 0);
   passed++;
 
-  console.log(`PASS ${passed} groups: fetch, telegram deliver, post-delivery suppression, topic without a plan, plan stored, whatsapp deliver, rejected send, stage messages, refused chat, duplicate dispatch no-op, stuck row recovers, allowed chat, named missing secret, preflight, channel-specific secrets, site hook delivered, site hook failed, hook down, hook off, hook-down fallback, site delivery on telegram, site delivery on whatsapp, deliver retry, deliver 4xx, missing run reference`);
+  console.log(`PASS ${passed} groups: fetch, telegram deliver, post-delivery suppression, topic without a plan, plan stored, whatsapp deliver, rejected send, stage messages, refused chat, duplicate dispatch no-op, stuck row recovers, allowed chat, named missing secret, preflight, channel-specific secrets, site hook delivered, site hook failed, hook down, hook off, hook-down fallback, site delivery on telegram, site delivery on whatsapp, deliver 409 clears on retry, deliver retry on 5xx, deliver retry on 409, deliver 4xx, missing run reference`);
 } finally {
   server.close();
   for (const dir of dirs) rmSync(dir, {recursive: true, force: true});

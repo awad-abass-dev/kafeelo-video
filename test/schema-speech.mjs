@@ -1,16 +1,18 @@
-// Spoken length, punctuation-aware, against real measurements.
-// Six clips were rendered on edge-tts ar-EG-SalmaNeural on 2026-12-06 and the estimate below was
-// fitted to them. The point of the fit: the same 809 characters came out as 79 s of long sentences
-// and 137 s of short ones, so a flat characters-per-minute rule is out by half on ordinary prose.
-import {validatePlan, estimateSpokenSeconds, estimatePlanSeconds, SPEECH} from '../schema.mjs';
+// Spoken length, punctuation-aware, against real measurements, and reported rather than fatal.
+// Six clips were rendered on edge-tts ar-EG-SalmaNeural on 2026-12-06 and the estimate was fitted to
+// them: the same 809 characters came out as 79 s of long sentences and 137 s of short ones, because
+// every full stop is a pause.
+//
+// On 2026-12-06 14:46 a real row died at the plan step on this check alone:
+// "INVALID plan [ 'spoken length ~92s outside 96-156s for 2 min' ]". Four seconds short cost a
+// customer the video they had paid for, so the estimate is a warning now, not a refusal.
+import {validatePlan, speechWarning, estimateSpokenSeconds, estimatePlanSeconds, SPEECH} from '../schema.mjs';
 
 let pass = 0; const fails = [];
 const check = (name, fn) => { try { fn(); pass++; } catch (e) { fails.push(`${name}: ${e.message}`); } };
 const eq = (a, b, what) => { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${what}: got ${JSON.stringify(a)} want ${JSON.stringify(b)}`); };
 const near = (a, b, tol, what) => { if (Math.abs(a - b) > tol) throw new Error(`${what}: got ${a.toFixed(2)} want ${b} +-${tol}`); };
 
-// Real clips: text, measured seconds. The two 809-character clips are the same length and differ
-// only in punctuation, which is the whole reason this estimate exists.
 const PROSE = 'المية سر الحياة وكل ما تشربها بانتظام جسمك بيستفيد بطرق كتير، وده اللي بنشرحه في الفيديو ده بالتفصيل. ';
 const CHOPPY = 'القهوة مفيدة. شربها باعتدال كويس. متكترش منها. جرب بنفسك. خد رأي حد. راجع كل فترة. ';
 const CLIPS = [
@@ -32,8 +34,6 @@ function makePlan(total, scenes = 8, minutes = 2) {
       text: 'فوائد المية', voice: fill(n)}))};
 }
 
-const speechErrs = (p, minutes) => validatePlan(p, minutes).filter((e) => e.startsWith('spoken length'));
-
 check('the estimate matches every measured clip within two seconds', () => {
   for (const [text, measured, what] of CLIPS) near(estimateSpokenSeconds(text), measured, 2, what);
 });
@@ -44,55 +44,65 @@ check('punctuation moves the estimate, not just character count', () => {
   if (!(choppy > prose * 1.5)) throw new Error(`choppy ${choppy.toFixed(1)}s should be well over prose ${prose.toFixed(1)}s`);
 });
 
-check('the old flat rate is gone: 700 characters a minute is not the model any more', () => {
+check('the flat 700 a minute rate is gone', () => {
   eq(SPEECH.charsPerSecond, 11.4, 'base rate');
   const minute = estimateSpokenSeconds(fill(700));
   if (!(minute > 66)) throw new Error(`700 chars should estimate over a minute, got ${minute.toFixed(1)}s`);
 });
 
-check('the shipped 2,663-character 2-minute plan is rejected', () => {
+check('the row that died at 14:46 would not die now', () => {
+  const p = makePlan(900);
+  eq(validatePlan(p, 2), [], 'no hard error, so the job runs');
+  eq(speechWarning(p, 2), 'spoken length ~90s outside 96-156s for 2 min', 'and the run log says how far off it is');
+});
+
+check('a plan at about 540 characters a minute is inside the band and says nothing', () => {
+  eq(speechWarning(makePlan(1080), 2), null, '1,080 chars for 2 min');
+  eq(speechWarning(makePlan(540, 4, 1), 1), null, '540 chars for 1 min');
+});
+
+check('the shipped 2,663-character 2-minute plan is flagged, not refused', () => {
   const p = makePlan(2663);
-  const errs = speechErrs(p, 2);
-  eq(errs.length, 1, 'one error');
-  if (!/^spoken length ~\d+s outside 96-156s for 2 min$/.test(errs[0])) throw new Error(errs[0]);
+  eq(validatePlan(p, 2), [], 'still renders');
+  if (!/^spoken length ~\d+s outside 96-156s for 2 min$/.test(speechWarning(p, 2))) throw new Error(speechWarning(p, 2));
 });
 
-check('a plan at about 540 characters a minute passes', () => {
-  eq(speechErrs(makePlan(1080), 2), [], '1,080 chars for 2 min');
-  eq(speechErrs(makePlan(540, 4, 1), 1), [], '540 chars for 1 min');
-});
-
-check('the same character count in choppy sentences is refused', () => {
+check('the same character count in choppy sentences is flagged', () => {
   const p = makePlan(1080);
   p.scenes.forEach((s) => { s.voice = (CHOPPY.repeat(20)).slice(0, s.voice.length); });
-  const errs = speechErrs(p, 2);
-  eq(errs.length, 1, 'refused');
-  if (!/outside 96-156s/.test(errs[0])) throw new Error(errs[0]);
+  if (!/outside 96-156s/.test(speechWarning(p, 2))) throw new Error('choppy text at 1,080 chars should be flagged');
 });
 
-check('a plan far too short is rejected too', () => {
-  const errs = speechErrs(makePlan(600), 2);
-  eq(errs.length, 1, 'refused');
+check('a plan far too short is flagged', () => {
+  if (!/outside 96-156s/.test(speechWarning(makePlan(600), 2))) throw new Error('600 chars for 2 min should be flagged');
 });
 
-check('the tolerance is 0.8x to 1.3x of the paid length', () => {
+check('the band is 0.8x to 1.3x of the paid length', () => {
   const target = 120;
-  const est = estimatePlanSeconds(makePlan(1080));
-  if (!(est > target * 0.8 && est < target * 1.3)) throw new Error(`the passing fixture should sit inside the band, got ${est.toFixed(1)}s`);
+  eq(speechWarning(makePlan(1080), 2), null, 'inside');
   let p = makePlan(1500);
   while (estimatePlanSeconds(p) <= target * 1.3 && p.scenes[0].voice.length < 400) {
     p = makePlan(p.scenes.reduce((n, s) => n + s.voice.length, 0) + 20);
   }
   if (!(estimatePlanSeconds(p) > target * 1.3)) throw new Error('fixture never crossed the ceiling');
-  eq(speechErrs(p, 2).length, 1, 'one second over the ceiling is refused');
-  const justInside = makePlan(p.scenes.reduce((n, s) => n + s.voice.length, 0) - 40);
-  if (estimatePlanSeconds(justInside) <= target * 1.3) eq(speechErrs(justInside, 2), [], 'inside the ceiling passes');
+  if (!speechWarning(p, 2)) throw new Error('a plan over 1.3x should be flagged');
+  const floor = makePlan(400);
+  if (!(estimatePlanSeconds(floor) < target * 0.8)) throw new Error('fixture is not under the floor');
+  if (!speechWarning(floor, 2)) throw new Error('a plan under 0.8x should be flagged');
+});
+
+check('the structural checks still refuse a plan that cannot render', () => {
+  const p = makePlan(1080);
+  p.scenes[1].colour = 'red';
+  eq(validatePlan(p, 2), ['scene 1: unknown key colour'], 'an unknown key is still fatal');
+  const few = makePlan(1080, 2);
+  eq(validatePlan(few, 2), ['scene count 2 outside 6-10'], 'two scenes for two minutes is still fatal');
 });
 
 check('a 3-minute plan scales with the minutes', () => {
-  eq(speechErrs(makePlan(1620, 12, 3), 3), [], '1,620 chars for 3 min');
-  eq(speechErrs(makePlan(2500, 12, 3), 3).length, 1, '2,500 chars for 3 min is long');
+  eq(speechWarning(makePlan(1620, 12, 3), 3), null, '1,620 chars for 3 min');
+  if (!speechWarning(makePlan(2500, 12, 3), 3)) throw new Error('2,500 chars for 3 min should be flagged');
 });
 
 if (fails.length) { console.error('FAIL\n' + fails.join('\n')); process.exit(1); }
-console.log(`PASS ${pass} groups: estimate against measurements, punctuation moves it, flat rate gone, shipped plan rejected, 540/min accepted, choppy refused, short refused, 0.8-1.3 tolerance, 3-minute scaling`);
+console.log(`PASS ${pass} groups: estimate against measurements, punctuation moves it, flat rate gone, the 14:46 row survives, 540/min clean, shipped plan flagged not refused, choppy flagged, short flagged, 0.8-1.3 band, structural checks still fatal, 3-minute scaling`);

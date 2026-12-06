@@ -165,6 +165,28 @@ Requirements on the site side:
 - Answer 200 with `{ok:true}`, or 409 when it was already processed. Any other status makes the
   worker log the failure and carry on; the customer's delivery is never undone by a hook error.
 
+## Delivery: POST SITE_DELIVER_URL
+
+The site sends the file on the row's own chat, because it holds the channel tokens. The worker names
+the run and nothing else:
+
+    POST <SITE_DELIVER_URL>
+    x-video-worker: <VIDEO_WORKER_KEY>
+    Authorization: Bearer <VIDEO_WORKER_KEY>
+
+    {"id": "<job id>", "run_id": "<github run id>", "artifact_id": "<optional>",
+     "platform": "telegram" | "whatsapp", "minutes": 3, "bytes": 1234567}
+
+Answer 200 with `{ok:true, message_id:"..."}` and the worker closes the row with that message id. The
+answer is logged verbatim, status plus body, so the run log carries the site's own account of what it
+did.
+
+**409 means the site is already sending this job** (`{"ok":false,"error":"in_progress"}`). The worker
+waits and retries: three attempts at 0 s, 5 s and 15 s, configurable with `SITE_DELIVER_RETRY_MS`.
+Before that, a single 409 failed a run whose video was fine (2026-12-06 14:54). 408, 429 and 5xx are
+retried the same way; any other status is a real refusal and stops at once, because the site keys the
+call on the job id and a repeat is safe there.
+
 ## Speech: POST /api/video/tts (route live; worker calls it per scene, switch still held)
 
 The worker holds no speech key, same as the plan step. It calls the site once per scene.
@@ -199,10 +221,15 @@ characters came out as 79 s of long sentences and 137 s of short ones, because e
 pause. Six clips between 18 s and 137 s fitted to 11.4 characters per second of speech, plus 1.1 s
 per full stop and 0.13 s per Arabic comma, predicting every clip within 1.4 s.
 
-So `schema.mjs` estimates the spoken seconds of a plan and requires the estimate to be within 0.8x to
-1.3x of the paid minutes, and the planning budget is about **540 characters per spoken minute** (so
-1,080 for two minutes, not the old 1,400). A plan written at the old 700 a minute passes the old rule
-and renders about 1.5x long.
+So `schema.mjs` estimates the spoken seconds of a plan, and the planning budget is about **540
+characters per spoken minute** (so 1,080 for two minutes, not the old 1,400). A plan written at the
+old 700 a minute passes the old rule and renders about 1.5x long.
+
+The estimate is **reported, never refused**. It used to be a hard validation error, and on
+2026-12-06 14:46 that killed a real row four seconds short of the band: `INVALID plan [ 'spoken length
+~92s outside 96-156s for 2 min' ]`. A customer who paid for a video gets the video and the log says
+how far off it is. Structural problems (unknown scene key, wrong scene count, text too long) are still
+fatal, because those cannot render at all.
 
 The estimate is checked before a render. After the render, `build.mjs` measures the audio that
 exists and logs it (`speech length: 59.1s for 1 min requested (515 chars, 523 chars/min, 0.98x)`),

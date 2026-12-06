@@ -12,6 +12,21 @@ export function estimateSpokenSeconds(text) {
   return t.length / SPEECH.charsPerSecond + sentences * SPEECH.sentencePause + clauses * SPEECH.clausePause;
 }
 
+// Spoken length is a product promise, not a reason to fail a customer's job. A plan that estimates
+// four seconds short of two minutes still renders and is worth sending; failing it costs the
+// customer a video they paid for and returns nothing. So the estimate is reported, and the measured
+// audio after TTS is the number that matters. A near miss at the plan gate is what killed a real
+// row on 2026-12-06 14:46 ("spoken length ~92s outside 96-156s for 2 min").
+export function speechWarning(p, minutes) {
+  const spoken = estimatePlanSeconds(p);
+  const target = Number(minutes) * 60;
+  const lo = target * 0.8, hi = target * 1.3;
+  if (spoken < lo || spoken > hi) {
+    return `spoken length ~${Math.round(spoken)}s outside ${Math.round(lo)}-${Math.round(hi)}s for ${minutes} min`;
+  }
+  return null;
+}
+
 export function estimatePlanSeconds(plan) {
   const scenes = plan && Array.isArray(plan.scenes) ? plan.scenes : [];
   return scenes.reduce((n, s) => n + estimateSpokenSeconds(s && s.voice), 0);
@@ -41,16 +56,5 @@ export function validatePlan(p, minutes){
     if(!str(s.voice,600)) errs.push(`${w}: voice missing/too long (max 600)`);
     for(const k of Object.keys(s)) if(!['type','text','sub','items','voice'].includes(k)) errs.push(`${w}: unknown key ${k}`);
   });
-  // How long the finished video actually runs. Character count alone is not enough: on edge-tts
-  // ar-EG-SalmaNeural the same 809 characters came out as 79 s of long sentences and 137 s of short
-  // ones, because every full stop is a pause. So the estimate counts the pauses too. A plan whose
-  // estimated speech misses the paid length by more than 30% is a video of the wrong length,
-  // whatever its scene count says.
-  const spoken = estimatePlanSeconds(p);
-  const target = minutes * 60;
-  const lo = target * 0.8, hi = target * 1.3;
-  if (spoken < lo || spoken > hi) {
-    errs.push(`spoken length ~${Math.round(spoken)}s outside ${Math.round(lo)}-${Math.round(hi)}s for ${minutes} min`);
-  }
   return errs;
 }

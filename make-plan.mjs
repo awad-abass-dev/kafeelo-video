@@ -2,7 +2,7 @@
 // PROVIDERS: site (the product's own planner endpoint) | stub (plumbing tests only)
 //            | groq | cloudflare | gemini
 import fs from 'node:fs';
-import {validatePlan, estimatePlanSeconds} from './schema.mjs';
+import {validatePlan, estimatePlanSeconds, speechWarning} from './schema.mjs';
 
 const req = process.env.REQUEST_TEXT || '';
 const minutes = Number(process.env.MINUTES || 3);
@@ -171,5 +171,9 @@ const outro = [...(Array.isArray(plan.scenes) ? plan.scenes : [])].reverse().fin
 if (outro) outro.sub = HANDLE;
 const errs = validatePlan(plan, minutes);
 if (errs.length) { console.error('INVALID plan', errs); process.exit(2); }
+// Length is reported, never fatal: the customer gets the video they paid for and the run log says
+// how far off it is. The measured audio after TTS is the number that counts.
+const warn = speechWarning(plan, minutes);
+if (warn) console.log(`::warning::${warn}`);
 fs.writeFileSync('scenes.json', JSON.stringify(plan, null, 1));
 console.log(`plan ok: ${plan.scenes.length} scenes, provider=${provider}`);
