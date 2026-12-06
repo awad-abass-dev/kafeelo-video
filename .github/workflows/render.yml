@@ -116,7 +116,9 @@ jobs:
           echo deliver > stage.txt
           node job.mjs deliver "$JOB_ID"
       - name: Tell the customer it failed, and close the job
-        if: failure() && steps.fetch.outcome == 'success'
+        # بلا شروط: أي فشل، حتى لو الفشل في قراءة صف الشغل نفسه، لازم العميل يسمع حاجة والصف يتقفل.
+        # job.mjs fail بيتعامل مع صف مش موجود عن طريق الـhook بالـjob_id، والـhook بيرجّع الكريدت.
+        if: failure()
         env:
           JOB_ID: ${{ github.event.client_payload.job_id || github.event.inputs.job_id }}
           SB_URL: ${{ secrets.SB_URL }}
