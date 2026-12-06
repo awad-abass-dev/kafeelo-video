@@ -1,5 +1,6 @@
 // Turns a customer request into a validated scene plan.
-// PROVIDERS: stub (offline, for plumbing tests) | groq | cloudflare | gemini
+// PROVIDERS: site (the product's own planner endpoint) | stub (plumbing tests only)
+//            | groq | cloudflare | gemini
 import fs from 'node:fs';
 import {validatePlan} from './schema.mjs';
 
@@ -12,8 +13,8 @@ const HANDLE = process.env.BOT_HANDLE || '@Kafeeelo_bot';
 // The stub writes placeholder text. It may only ever produce a plumbing test, so it refuses to run
 // for anything that is not a smoke row: a customer must never receive "النقطة الأولى".
 if (provider === 'stub' && process.env.ALLOW_STUB !== 'true') {
-  console.error('refusing to plan with the stub provider: set PLAN_PROVIDER to a real model ' +
-    '(groq) and its key, or set ALLOW_STUB=true for a smoke row only');
+  console.error('refusing to plan with the stub provider: set PLAN_PROVIDER to the site planner, ' +
+    'or set ALLOW_STUB=true for a smoke row only');
   process.exit(3);
 }
 
@@ -49,6 +50,26 @@ function stubPlan() {
   // a customer's screen, and this stub must not invent one.
   scenes.push({type: 'outro', text: 'تابعنا', sub: HANDLE, voice: 'تابعنا، وجرب كافيلو بنفسك. ابعتلنا رسالة واطلب فيديو عن أي حاجة.'});
   return {title: topic, voice, gender: 'female', scenes};
+}
+
+// The product's own planner: the site holds the model key, so the worker asks it and never holds
+// one. Same shared secret as the outcome hook. Returns the plan in the shape ya_video_set_scenes
+// takes, or throws with the status and the body so a failure is readable from the run log.
+async function callSitePlan() {
+  const url = process.env.SITE_PLAN_URL ||
+    (process.env.SITE_HOOK_URL ? new URL('/api/video/plan', process.env.SITE_HOOK_URL).origin + '/api/video/plan' : '');
+  const key = process.env.SITE_HOOK_KEY || '';
+  if (!url) throw new Error('SITE_PLAN_URL is not set and cannot be derived from SITE_HOOK_URL');
+  if (!key) throw new Error('SITE_HOOK_KEY is not set');
+  const r = await fetch(url, {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json', 'x-video-hook': key},
+    body: JSON.stringify({job_id: process.env.JOB_ID || '', topic: req, minutes, voice}),
+    signal: AbortSignal.timeout(60000),
+  });
+  const text = await r.text();
+  if (!r.ok) throw new Error(`plan endpoint ${r.status}: ${text.slice(0, 300)}`);
+  try { return JSON.parse(text); } catch { throw new Error(`plan endpoint returned non-JSON: ${text.slice(0, 200)}`); }
 }
 
 async function callModel() {
@@ -92,6 +113,7 @@ function parse(text) {
 
 let plan;
 if (provider === 'stub') plan = stubPlan();
+else if (provider === 'site') plan = await callSitePlan();
 else {
   let lastErr;
   for (let attempt = 0; attempt < 2; attempt++) {

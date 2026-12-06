@@ -86,6 +86,7 @@ the chat id as `p_phone` on Telegram would charge nothing and look like a succes
 | `test/job-paths.mjs` | 15 offline groups: every job path plus the site hook |
 | `test/credit-paths.mjs` | 9 groups: the charge path, including the ok-but-charged-zero trap |
 | `test/request-parse.mjs` | 15 cases: phrasings that start a video, mentions that must not |
+| `test/plan-site.mjs` | 5 groups: the planner client against a stand-in for the site endpoint |
 | `scripts/smoke.mjs` | one-command pipeline smoke test: creates a row, dispatches it, never charges |
 | `.github/workflows/render.yml` | also keeps the rendered clip as a workflow artifact for 7 days |
 
@@ -109,6 +110,14 @@ or a report.
 
 `node job.mjs check` prints every name with present or missing and no value; the workflow runs it
 first, so a missing secret fails in seconds and names itself.
+
+## Where the plan comes from
+
+The worker never holds a model key. `PLAN_PROVIDER=site` makes the plan step call
+`POST /api/video/plan` on the product's own host, with the same shared secret as the outcome hook,
+and store the answer with `ya_video_set_scenes`. The contract is in `integration/kafeelo/PATCH.md`.
+The stub provider stays behind a guard: it refuses unless the row's session starts with `smoke:`,
+so a customer can never receive placeholder text.
 
 ## Decisions already made
 

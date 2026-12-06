@@ -109,6 +109,28 @@ the webhook refuses every request as `billing` by design. That is the guard work
 prove the pipeline before the price is published, create a row directly and dispatch it (see
 `docs/HANDOFF.md`), which exercises render and delivery without touching the price.
 
+## Site endpoint: the plan
+
+The site holds the model key, so the worker asks the site to write the plan and never holds a key
+itself. `PLAN_PROVIDER=site` makes the plan step call this.
+
+    POST /api/video/plan
+    content-type: application/json
+    x-video-hook: <SITE_HOOK_KEY>
+
+    {"job_id": "<uuid>", "topic": "<the customer's words>", "minutes": 2, "voice": "eg"}
+
+Answer 200 with the plan in the shape `ya_video_set_scenes` takes:
+
+    {"title": "...", "voice": "eg", "gender": "female", "scenes": [
+      {"type": "title|bullets|stat|quote|outro", "text": "...", "sub": "...", "items": ["..."], "voice": "<what the narrator says>"}
+    ]}
+
+The worker validates the answer before using it and rejects it if the scene count is outside three
+to five per minute, if a scene type is unknown, or if any text is too long. It also overwrites the
+outro handle with the real bot handle, so a model cannot print a wrong one on a customer's screen.
+Any non-200 answer fails the plan step and the run log carries the status and the body.
+
 ## Site endpoint: refunds for a charged render that failed
 
 The worker cannot refund: it has no server credential and no ledger write. It reports the outcome

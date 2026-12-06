@@ -59,7 +59,9 @@ jobs:
           SB_KEY: ${{ secrets.SB_KEY }}
           VIDEO_WORKER_KEY: ${{ secrets.VIDEO_WORKER_KEY }}
           PLAN_PROVIDER: ${{ vars.PLAN_PROVIDER || 'stub' }}
-          GROQ_KEY: ${{ secrets.GROQ_KEY }}
+          SITE_PLAN_URL: ${{ vars.SITE_PLAN_URL }}
+          SITE_HOOK_URL: ${{ vars.SITE_HOOK_URL }}
+          SITE_HOOK_KEY: ${{ secrets.SITE_HOOK_KEY }}
         run: |
           echo plan > stage.txt
           # The stub may only plan a smoke row; a real customer row needs a real provider.
