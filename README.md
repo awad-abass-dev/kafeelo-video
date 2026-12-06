@@ -1,14 +1,44 @@
 # kafeelo-video
 
-Render worker for Kafeelo motion-graphics videos.
+Render worker for Kafeelo videos. A customer asks the bot for a video; this repo renders it and
+sends the file back on the same channel. No manual step.
 
-Flow: a request becomes a scene JSON (`schema.mjs` validates it) -> `build.mjs` synthesizes the voice and sets frame counts from the real audio length -> Remotion renders 1080p -> `job.mjs` delivers the MP4 and deducts credits.
+## Flow
 
-- `index.jsx` - 1920x1080 composition (`V`).
-- `brand.jsx` - 1080x1080 composition (`Brand`), Cairo font, black/orange.
-- `.github/workflows/render.yml` - real job: fetches a job row by id, renders, delivers.
-- `.github/workflows/demo.yml` - self-contained render of a scene file in the repo, for measuring.
-- `tts/index.mjs` - provider switch: `edge` | `none` | `gemini` (paid, not implemented).
+1. The bot webhook (in the private `kafeelo` repo) sees a video request, creates a `ya_video`
+   row and dispatches `event_type: render` with the row id. It answers the customer immediately.
+2. `.github/workflows/render.yml` starts, fetches the row, renders 1080p, sends the file on
+   Telegram or WhatsApp, and closes the row.
+3. On any failure the workflow tells the customer in their own channel and marks the row failed.
 
-Secrets (repo settings): `DB_URL`, `DB_KEY`, `TG_TOKEN`. Repo variable: `TTS_PROVIDER`.
-This repo is public, so workflow inputs must never carry customer text.
+## Files
+
+- `job.mjs` — `fetch` / `deliver` / `fail` against the `ya_video` table over Supabase RPC.
+- `build.mjs` — validates the scene plan, makes the voice, sets frame counts from the real audio.
+- `make-plan.mjs` — request to validated scene JSON (stub, groq, cloudflare, gemini).
+- `schema.mjs` — the only shape a scene plan may take. Rejects unknown keys and out-of-range values.
+- `prompt.md` — the Egyptian-Arabic script prompt.
+- `index.jsx` — 1920x1080 composition (`V`). `brand.jsx` — 1080x1080 (`Brand`).
+- `tts/index.mjs` — voice switch: `edge` | `none` | `gemini` (paid tier only).
+- `supabase/video-2026-12-06.sql` — the `ya_video` table and its five functions.
+- `integration/kafeelo/` — the drop-in `lib/video.js` and the exact patch for the bot webhooks.
+- `test/job-paths.mjs` — offline tests for every job path. `test/*.json` — sample scene plans.
+
+## Secrets and variables
+
+| Name | Where | What |
+| --- | --- | --- |
+| `SB_URL` | repo secret | Supabase project URL |
+| `SB_KEY` | repo secret | the site's publishable key (same one the app uses) |
+| `VIDEO_WORKER_KEY` | repo secret | matches `ya_private` row `video_worker` |
+| `TELEGRAM_BOT_TOKEN` | repo secret | the Kafeelo bot |
+| `WHATSAPP_TOKEN` | repo secret | WhatsApp Cloud API token |
+| `WHATSAPP_PHONE_ID` | repo secret | WhatsApp phone number id |
+| `TTS_PROVIDER` | repo variable | `edge` (default), `none`, or `gemini` |
+
+This repo is public: never put customer text in a workflow input or a log line.
+
+## Measured
+
+19.88 s, 1080x1080, h264 + aac, 1.4 MB, 79 to 81 seconds of total job time on the free
+public-repo runner (4 vCPU), including installs, Egyptian TTS and the render.

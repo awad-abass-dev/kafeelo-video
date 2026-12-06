@@ -1,0 +1,165 @@
+// Offline tests for job.mjs against a stand-in for Supabase RPC, Telegram and WhatsApp.
+import http from 'node:http';
+import {spawn} from 'node:child_process';
+import {mkdtempSync, writeFileSync, readFileSync, rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import path from 'node:path';
+import assert from 'node:assert/strict';
+
+const script = path.resolve('job.mjs');
+let state;
+
+const server = http.createServer(async (req, res) => {
+  const chunks = [];
+  for await (const c of req) chunks.push(c);
+  const body = Buffer.concat(chunks);
+  const url = new URL(req.url, 'http://test');
+  const json = (v, code = 200) => { res.writeHead(code, {'Content-Type': 'application/json'}); res.end(JSON.stringify(v)); };
+  const p = url.pathname;
+
+  if (p.startsWith('/rest/v1/rpc/')) {
+    const fn = p.split('/').pop();
+    const args = body.length ? JSON.parse(body.toString()) : {};
+    state.calls.push(fn);
+    if (fn === 'ya_video_get') {
+      if (state.missing) return json([]);
+      return json([{...state.job, ...(state.patch || {})}]);
+    }
+    if (fn === 'ya_video_done') { state.done = args; return json(null, 204); }
+    if (fn === 'ya_video_fail') { state.failed = args; return json(null, 204); }
+    return json({message: 'unknown rpc ' + fn}, 404);
+  }
+  if (p.startsWith('/bot') && p.endsWith('/sendVideo')) {
+    state.videos++;
+    if (state.rejectVideo) return json({ok: false, description: 'chat not found'}, 400);
+    return json({ok: true, result: {message_id: 4242}});
+  }
+  if (p.startsWith('/bot') && p.endsWith('/sendMessage')) {
+    state.messages.push(body.toString());
+    return json({ok: true, result: {message_id: 4243}});
+  }
+  if (p.endsWith('/media')) {
+    state.uploads++;
+    return json({id: 'media-abc'});
+  }
+  if (p.endsWith('/messages')) {
+    state.waMessages.push(body.toString());
+    return json({messaging_product: 'whatsapp', messages: [{id: 'wamid.TEST123'}]});
+  }
+  return json({}, 404);
+});
+
+await new Promise((r) => server.listen(0, '127.0.0.1', r));
+const base = `http://127.0.0.1:${server.address().port}`;
+const dirs = [];
+
+function setup(over = {}) {
+  state = {
+    job: {id: 'j1', session: 'tg:555', platform: 'telegram', chat: '555', minutes: 1, voice: 'eg',
+      status: 'queued', scenes: {title: 't', voice: 'eg', scenes: []}, message_id: null},
+    calls: [], videos: 0, uploads: 0, messages: [], waMessages: [], done: null, failed: null, ...over,
+  };
+  const dir = mkdtempSync(path.join(tmpdir(), 'job-test-'));
+  dirs.push(dir);
+  writeFileSync(path.join(dir, 'out.mp4'), Buffer.alloc(2048));
+  return dir;
+}
+
+function run(cwd, cmd, extra = {}) {
+  return new Promise((resolve) => {
+    let output = '';
+    const p = spawn(process.execPath, [script, cmd, 'j1'], {
+      cwd,
+      env: {...process.env, SB_URL: base, SB_KEY: 'sb_publishable_test', VIDEO_WORKER_KEY: 'wk',
+        TELEGRAM_BOT_TOKEN: 'tg', TG_API_BASE: base, WHATSAPP_TOKEN: 'wa', WHATSAPP_PHONE_ID: 'PN1',
+        GRAPH_BASE: base, ...extra},
+    });
+    p.stdout.on('data', (d) => { output += d; });
+    p.stderr.on('data', (d) => { output += d; });
+    p.on('close', (code) => resolve({code, output}));
+  });
+}
+
+let passed = 0;
+try {
+  // 1. fetch writes the destination, then the plan.
+  let d = setup();
+  let r = await run(d, 'fetch');
+  assert.equal(r.code, 0, r.output);
+  const meta = JSON.parse(readFileSync(path.join(d, 'meta.json'), 'utf8'));
+  assert.equal(meta.chat, '555');
+  assert.equal(meta.platform, 'telegram');
+  assert.equal(readFileSync(path.join(d, 'minutes.txt'), 'utf8'), '1');
+  passed++;
+
+  // 2. Telegram delivery records the message id and closes the job.
+  r = await run(d, 'deliver');
+  assert.equal(r.code, 0, r.output);
+  assert.equal(state.videos, 1);
+  assert.equal(state.done.p_message_id, '4242');
+  assert.equal(state.done.p_key, 'wk');
+  assert.ok(readFileSync(path.join(d, 'delivery.json'), 'utf8').includes('4242'));
+  passed++;
+
+  // 3. A failure after delivery never tells the customer the video failed.
+  r = await run(d, 'fail', {STAGE: 'render'});
+  assert.equal(r.code, 0, r.output);
+  assert.equal(state.messages.length, 0);
+  assert.equal(state.failed, null);
+  passed++;
+
+  // 4. A row with no scene plan: the destination is still saved, so the customer can be told.
+  d = setup({job: {id: 'j1', session: 'tg:555', platform: 'telegram', chat: '555', minutes: 1,
+    voice: 'eg', status: 'queued', scenes: null, message_id: null}});
+  r = await run(d, 'fetch');
+  assert.equal(r.code, 1);
+  assert.ok(readFileSync(path.join(d, 'meta.json'), 'utf8').includes('555'));
+  r = await run(d, 'fail', {STAGE: 'fetch'});
+  assert.equal(r.code, 0, r.output);
+  assert.equal(state.failed.p_stage, 'fetch');
+  assert.equal(state.messages.length, 1);
+  passed++;
+
+  // 5. WhatsApp delivery: upload the bytes, then send a video message by media id.
+  d = setup({job: {id: 'j1', session: 'wa:2011', platform: 'whatsapp', chat: '2011', minutes: 2,
+    voice: 'sd', status: 'queued', scenes: {title: 't', voice: 'sd', scenes: []}, message_id: null}});
+  r = await run(d, 'fetch');
+  assert.equal(r.code, 0, r.output);
+  assert.equal(JSON.parse(readFileSync(path.join(d, 'meta.json'), 'utf8')).voice, 'sd');
+  r = await run(d, 'deliver');
+  assert.equal(r.code, 0, r.output);
+  assert.equal(state.uploads, 1);
+  assert.ok(state.waMessages[0].includes('media-abc'));
+  assert.equal(state.done.p_message_id, 'wamid.TEST123');
+  passed++;
+
+  // 6. A rejected send does not close the job, and the customer hears about it once.
+  d = setup({rejectVideo: true});
+  await run(d, 'fetch');
+  r = await run(d, 'deliver');
+  assert.equal(r.code, 1);
+  assert.equal(state.done, null);
+  r = await run(d, 'fail', {STAGE: 'deliver'});
+  assert.equal(r.code, 0, r.output);
+  assert.equal(state.failed.p_stage, 'deliver');
+  assert.equal(state.messages.length, 1);
+  passed++;
+
+  // 7. Every stage maps to its own message, and none of them claim a credit was kept.
+  for (const stage of ['plan', 'tts', 'render', 'deliver', 'fetch', 'default']) {
+    d = setup();
+    await run(d, 'fetch');
+    r = await run(d, 'fail', {STAGE: stage});
+    assert.equal(r.code, 0, r.output);
+    assert.equal(state.failed.p_stage, stage);
+    assert.equal(state.messages.length, 1);
+    const text = decodeURIComponent(state.messages[0]);
+    assert.ok(!/كريدت/.test(text), 'stage ' + stage + ' must not mention credits');
+  }
+  passed++;
+
+  console.log(`PASS ${passed} groups: fetch, telegram deliver, post-delivery suppression, missing plan, whatsapp deliver, rejected send, stage messages`);
+} finally {
+  server.close();
+  for (const dir of dirs) rmSync(dir, {recursive: true, force: true});
+}

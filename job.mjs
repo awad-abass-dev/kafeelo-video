@@ -1,105 +1,211 @@
-// Job helper used by the render workflow. Commands: fetch <job_id> | deliver <job_id> | fail <job_id>
-// DB is reached through a thin adapter so the real table/column names live in one place (below).
+// Render worker for the Kafeelo bot. Mirrors the repo's own DB pattern: Supabase RPC with the
+// publishable key, worker calls gated by a key stored in ya_private (k = 'video_worker').
+// Commands: fetch <job_id> | deliver <job_id> | fail <job_id>
 import fs from 'node:fs';
+import {execFileSync} from 'node:child_process';
 
-const DB_URL = process.env.DB_URL || '';
-const DB_KEY = process.env.DB_KEY || '';
-const TG_TOKEN = process.env.TG_TOKEN || '';
+const SB_URL = process.env.SB_URL || 'https://feiedpycjfeoczvqwoal.supabase.co';
+const SB_KEY = process.env.SB_KEY || '';
+const WORKER_KEY = process.env.VIDEO_WORKER_KEY || '';
+const TG_TOKEN = process.env.TELEGRAM_BOT_TOKEN || '';
 const TG_API = process.env.TG_API_BASE || 'https://api.telegram.org';
-// --- adapter: change these 5 lines to match the real schema -----------------
-const T = {
-  table: process.env.DB_TABLE || 'video_jobs',
-  idCol: 'id', statusCol: 'status', chatCol: 'chat_id', platformCol: 'platform',
-  creditsRpc: process.env.DB_CREDITS_RPC || 'deduct_video_credits',
-};
-// ---------------------------------------------------------------------------
+const WA_TOKEN = process.env.WHATSAPP_TOKEN || '';
+const WA_PHONE_ID = process.env.WHATSAPP_PHONE_ID || '';
+const GRAPH = process.env.GRAPH_BASE || 'https://graph.facebook.com/v20.0';
 
-const headers = {apikey: DB_KEY, Authorization: `Bearer ${DB_KEY}`, 'Content-Type': 'application/json'};
+// Telegram bots may send up to 50 MB; WhatsApp Cloud API video is capped at 16 MB.
+const LIMITS = {telegram: 50 * 1024 * 1024, whatsapp: 16 * 1024 * 1024};
+const RECEIPT = 'delivery.json';
 
-async function db(path, init = {}) {
-  const r = await fetch(`${DB_URL}/rest/v1/${path}`, {...init, headers: {...headers, ...(init.headers || {})}});
+async function rpc(fn, args) {
+  const r = await fetch(`${SB_URL}/rest/v1/rpc/${fn}`, {
+    method: 'POST',
+    headers: {apikey: SB_KEY, Authorization: `Bearer ${SB_KEY}`, 'Content-Type': 'application/json'},
+    body: JSON.stringify(args || {}),
+    signal: AbortSignal.timeout(20000),
+  });
   const text = await r.text();
-  if (!r.ok) throw new Error(`db ${r.status}: ${text.slice(0, 300)}`);
-  return text ? JSON.parse(text) : null;
+  let data = null;
+  if (text) { try { data = JSON.parse(text); } catch { data = text; } }
+  if (!r.ok) {
+    const msg = (data && (data.message || data.hint || data.details)) || `rpc ${fn} HTTP ${r.status}`;
+    throw new Error(String(msg).slice(0, 200));
+  }
+  return data;
+}
+
+const readJson = (p) => { try { return JSON.parse(fs.readFileSync(p, 'utf8')); } catch { return null; } };
+const rows = (v) => (Array.isArray(v) ? v : (v ? [v] : []));
+
+async function jobRow(id) {
+  const r = rows(await rpc('ya_video_get', {p_key: WORKER_KEY, p_id: id}));
+  if (!r.length) throw new Error('job not found');
+  return r[0];
+}
+
+function metaFor(job) {
+  return {
+    job_id: job.id,
+    platform: job.platform || 'telegram',
+    chat: String(job.chat || ''),
+    voice: job.voice || 'eg',
+    minutes: job.minutes ?? 3,
+  };
 }
 
 async function fetchJob(id) {
-  const rows = await db(`${T.table}?${T.idCol}=eq.${encodeURIComponent(id)}&select=*`);
-  if (!rows || !rows.length) throw new Error(`job ${id} not found`);
-  const job = rows[0];
-  if (!job.scenes) throw new Error(`job ${id} has no scenes json`);
+  const job = await jobRow(id);
+  // Write the destination before anything can fail, so a later fail() can still reach the customer.
+  fs.writeFileSync('meta.json', JSON.stringify(metaFor(job)));
+  if (!job.scenes) throw new Error('job has no scene plan');
   fs.writeFileSync('scenes.json', JSON.stringify(job.scenes));
   fs.writeFileSync('minutes.txt', String(job.minutes ?? 3));
-  fs.writeFileSync('meta.json', JSON.stringify({
-    chat_id: job[T.chatCol], platform: job[T.platformCol] || 'telegram',
-    topic: job.topic ?? '', job_id: id,
-  }));
-  console.log(`fetched job ${id}: ${job.scenes.scenes?.length ?? '?'} scenes, ${job.minutes ?? 3} min, ${job[T.platformCol] || 'telegram'}`);
-  return job;
+  console.log(`fetched job ${id}: ${job.platform}, ${job.minutes} min, voice ${job.voice}`);
 }
 
-function setStatus(id, status, extra = {}) {
-  return db(`${T.table}?${T.idCol}=eq.${encodeURIComponent(id)}`, {
-    method: 'PATCH',
-    headers: {Prefer: 'return=minimal'},
-    body: JSON.stringify({[T.statusCol]: status, ...extra}),
-  });
+function reencode(crf = 33) {
+  execFileSync('ffmpeg', ['-v', 'error', '-y', '-i', 'out.mp4', '-c:v', 'libx264', '-crf', String(crf),
+    '-preset', 'veryfast', '-c:a', 'aac', '-b:a', '96k', '-movflags', '+faststart', 'out.small.mp4']);
+  fs.renameSync('out.small.mp4', 'out.mp4');
 }
 
-async function tgSend(method, form) {
-  const r = await fetch(`${TG_API}/bot${TG_TOKEN}/${method}`, {method: 'POST', body: form});
+async function tgSendVideo(chat, caption) {
+  const form = new FormData();
+  form.append('chat_id', String(chat));
+  form.append('supports_streaming', 'true');
+  if (caption) form.append('caption', caption);
+  form.append('video', new Blob([fs.readFileSync('out.mp4')], {type: 'video/mp4'}), 'kafeelo.mp4');
+  const r = await fetch(`${TG_API}/bot${TG_TOKEN}/sendVideo`, {method: 'POST', body: form, signal: AbortSignal.timeout(300000)});
   const j = await r.json().catch(() => ({}));
-  if (!r.ok || j.ok === false) throw new Error(`telegram ${method} failed: ${r.status} ${JSON.stringify(j).slice(0, 300)}`);
-  return j;
+  if (!r.ok || j.ok !== true) {
+    const e = new Error(`telegram sendVideo rejected (${r.status})`);
+    e.sizeError = r.status === 413 || /too big|too large|entity too large/i.test(j.description || '');
+    throw e;
+  }
+  return String(j.result && j.result.message_id);
+}
+
+// WhatsApp Cloud API: upload the bytes first, then send a video message by media id.
+async function waSendVideo(to, caption) {
+  const up = new FormData();
+  up.append('messaging_product', 'whatsapp');
+  up.append('type', 'video/mp4');
+  up.append('file', new Blob([fs.readFileSync('out.mp4')], {type: 'video/mp4'}), 'kafeelo.mp4');
+  const ur = await fetch(`${GRAPH}/${WA_PHONE_ID}/media`, {
+    method: 'POST', headers: {Authorization: `Bearer ${WA_TOKEN}`}, body: up, signal: AbortSignal.timeout(300000),
+  });
+  const uj = await ur.json().catch(() => ({}));
+  if (!ur.ok || !uj.id) {
+    const e = new Error(`whatsapp media upload rejected (${ur.status})`);
+    e.sizeError = ur.status === 413 || /too large|file size/i.test(JSON.stringify(uj));
+    throw e;
+  }
+  const r = await fetch(`${GRAPH}/${WA_PHONE_ID}/messages`, {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json', Authorization: `Bearer ${WA_TOKEN}`},
+    body: JSON.stringify({messaging_product: 'whatsapp', to, type: 'video', video: {id: uj.id, caption: caption || ''}}),
+    signal: AbortSignal.timeout(60000),
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || j.error) throw new Error(`whatsapp sendVideo rejected (${r.status})`);
+  const id = j.messages && j.messages[0] && j.messages[0].id;
+  if (!id) throw new Error('whatsapp response has no message id');
+  return String(id);
+}
+
+async function sendVideo(meta, caption) {
+  if (meta.platform === 'whatsapp') return waSendVideo(meta.chat, caption);
+  return tgSendVideo(meta.chat, caption);
 }
 
 async function deliver(id) {
-  const meta = JSON.parse(fs.readFileSync('meta.json', 'utf8'));
-  const size = fs.statSync('out.mp4').size;
-  console.log(`delivering ${size} bytes to ${meta.platform}`);
-  if (size > 50 * 1024 * 1024) throw new Error(`out.mp4 is ${(size / 1048576).toFixed(1)} MB, over Telegram's 50 MB bot limit`);
-  if (meta.platform !== 'telegram') throw new Error(`platform ${meta.platform} not wired yet`);
+  const job = await jobRow(id);
+  const meta = metaFor(job);
+  const limit = LIMITS[meta.platform];
+  if (!limit) throw new Error(`platform ${meta.platform} has no delivery path`);
 
-  const form = new FormData();
-  form.append('chat_id', String(meta.chat_id));
-  form.append('supports_streaming', 'true');
-  form.append('caption', 'فيديو جاهز من كافيلو 🎬');
-  form.append('video', new Blob([fs.readFileSync('out.mp4')], {type: 'video/mp4'}), 'kafeelo.mp4');
-  const sent = await tgSend('sendVideo', form);
-  const messageId = sent.result?.message_id;
-  console.log(`telegram message_id=${messageId}`);
+  // A previous attempt may have already sent the file. Never send it twice.
+  const saved = readJson(RECEIPT);
+  let receipt = saved && saved.job_id === id && saved.message_id ? saved : null;
+  if (!receipt && job.message_id) receipt = {job_id: id, message_id: job.message_id};
 
-  // credits only after the file is actually delivered
-  try {
-    await db(`rpc/${T.creditsRpc}`, {method: 'POST', body: JSON.stringify({p_job_id: id})});
-  } catch (e) {
-    console.error(`credits rpc failed (video already sent): ${e.message}`);
+  if (!receipt) {
+    let size = fs.statSync('out.mp4').size;
+    if (size > limit) { reencode(34); size = fs.statSync('out.mp4').size; }
+    if (size > limit) throw new Error(`video still over the ${Math.round(limit / 1048576)} MB ${meta.platform} limit`);
+    let messageId;
+    try {
+      messageId = await sendVideo(meta, 'فيديو جاهز من كافيلو 🎬');
+    } catch (e) {
+      // Only a size rejection is safe to retry. A timeout may have delivered already.
+      if (!e.sizeError) throw e;
+      reencode(36);
+      messageId = await sendVideo(meta, 'فيديو جاهز من كافيلو 🎬');
+    }
+    receipt = {job_id: id, message_id: messageId, platform: meta.platform, bytes: fs.statSync('out.mp4').size};
+    fs.writeFileSync(RECEIPT, JSON.stringify(receipt));
   }
-  await setStatus(id, 'done', {delivered_message_id: messageId ?? null});
-  fs.writeFileSync('delivery.json', JSON.stringify({telegram_message_id: messageId, bytes: size}));
+
+  await rpc('ya_video_done', {p_key: WORKER_KEY, p_id: id, p_message_id: receipt.message_id});
+  console.log(`delivered on ${meta.platform}, message id ${receipt.message_id}`);
+}
+
+const MESSAGES = {
+  plan: 'معلش، مقدرتش أجهز سيناريو الفيديو من الطلب ده. جرب توضّح المطلوب أكتر.',
+  tts: 'معلش، تجهيز الصوت وقف ومقدرتش أكمّل الفيديو.',
+  render: 'معلش، حصلت مشكلة أثناء تجهيز الفيديو ومقدرتش أكمّله.',
+  deliver: 'الفيديو اتعمل، بس حصلت مشكلة وأنا ببعته. هراجع حالة الإرسال قبل ما يتعاد.',
+  fetch: 'معلش، مقدرتش أحمّل بيانات طلب الفيديو.',
+  default: 'معلش، حصلت مشكلة أثناء تجهيز الفيديو.',
+};
+
+async function notifyCustomer(meta, text) {
+  if (meta.platform === 'whatsapp') {
+    const r = await fetch(`${GRAPH}/${WA_PHONE_ID}/messages`, {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json', Authorization: `Bearer ${WA_TOKEN}`},
+      body: JSON.stringify({messaging_product: 'whatsapp', to: meta.chat, type: 'text', text: {body: text}}),
+      signal: AbortSignal.timeout(20000),
+    });
+    if (!r.ok) throw new Error(`whatsapp notify failed (${r.status})`);
+    return;
+  }
+  const r = await fetch(`${TG_API}/bot${TG_TOKEN}/sendMessage`, {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({chat_id: meta.chat, text}), signal: AbortSignal.timeout(20000),
+  });
+  if (!r.ok) throw new Error(`telegram notify failed (${r.status})`);
 }
 
 async function fail(id) {
-  let meta = {};
-  try { meta = JSON.parse(fs.readFileSync('meta.json', 'utf8')); } catch {}
-  console.log(`failing job ${id}`);
-  if (meta.chat_id && TG_TOKEN && (meta.platform || 'telegram') === 'telegram') {
-    const form = new FormData();
-    form.append('chat_id', String(meta.chat_id));
-    form.append('text', 'معلش، حصلت مشكلة وأنا بعمل الفيديو. جرب تبعته تاني بعد شوية، ومفيش كريدت اتخصم.');
-    try { await tgSend('sendMessage', form); } catch (e) { console.error(`apology failed: ${e.message}`); }
-  }
-  await setStatus(id, 'failed', {error: (process.env.ERROR_SUMMARY || 'render failed').slice(0, 300)});
+  const saved = readJson(RECEIPT);
+  const cached = readJson('meta.json');
+  let job = null;
+  try { job = await jobRow(id); } catch { /* the row may be unreachable; fall back to meta.json */ }
+  const delivered = (saved && saved.job_id === id && saved.message_id) || (job && job.message_id);
+  if (delivered) { console.log('delivery already confirmed; failure notice suppressed'); return; }
+
+  const meta = job ? metaFor(job) : (cached && cached.job_id === id ? cached : null);
+  let stage = process.env.STAGE || '';
+  if (!stage) { try { stage = fs.readFileSync('stage.txt', 'utf8').trim(); } catch { /* no stage */ } }
+  stage = Object.hasOwn(MESSAGES, stage) ? stage : 'default';
+
+  await rpc('ya_video_fail', {p_key: WORKER_KEY, p_id: id, p_stage: stage});
+  if (!meta || !meta.chat) { console.error('customer not notified: no destination'); return; }
+  try { await notifyCustomer(meta, MESSAGES[stage]); }
+  catch (e) { console.error(`customer notice failed: ${e.message}`); }
+  console.log(`job ${id} failed at ${stage}`);
 }
 
 const [cmd, id] = process.argv.slice(2);
-if (!cmd || !id) { console.error('usage: node job.mjs fetch|deliver|fail <job_id>'); process.exit(64); }
+if (!id || !['fetch', 'deliver', 'fail'].includes(cmd)) {
+  console.error('usage: node job.mjs fetch|deliver|fail <job_id>');
+  process.exit(64);
+}
 try {
-  if (cmd === 'fetch') await fetchJob(id);
-  else if (cmd === 'deliver') await deliver(id);
-  else if (cmd === 'fail') await fail(id);
-  else { console.error('unknown command ' + cmd); process.exit(64); }
+  await ({fetch: fetchJob, deliver, fail})[cmd](id);
 } catch (e) {
+  // Never log provider bodies: this repo is public.
   console.error(e.message);
-  process.exit(1);
+  process.exitCode = 1;
 }

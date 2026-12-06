@@ -1,9 +1,11 @@
 node_modules/
 out.mp4
+out.small.mp4
 plan.json
 public/s*.mp3
 scenes.json
 meta.json
 minutes.txt
 delivery.json
+stage.txt
 stub.log
