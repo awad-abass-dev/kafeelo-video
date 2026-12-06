@@ -71,7 +71,26 @@ async function callSitePlan() {
   });
   const text = await r.text();
   if (!r.ok) throw new Error(`plan endpoint ${r.status}: ${text.slice(0, 300)}`);
-  try { return JSON.parse(text); } catch { throw new Error(`plan endpoint returned non-JSON: ${text.slice(0, 200)}`); }
+  let j;
+  try { j = JSON.parse(text); } catch { throw new Error(`plan endpoint returned non-JSON: ${text.slice(0, 200)}`); }
+  if (j && j.ok === false) throw new Error(`plan endpoint refused: ${JSON.stringify(j).slice(0, 400)}`);
+  const got = unwrapPlan(j);
+  if (!got) throw new Error(`plan endpoint returned no scenes array; body starts: ${text.slice(0, 600)}`);
+  return got;
+}
+
+// The endpoint may wrap the plan or hand scenes back as a string. Accept the shapes we can
+// name, and return null so the caller can report exactly what arrived.
+function unwrapPlan(j) {
+  const cands = [j, j && j.plan, j && j.data, j && j.result, j && j.video,
+    j && j.data && j.data.plan, j && j.data && j.data.video];
+  for (const c of cands) {
+    if (!c || typeof c !== 'object' || Array.isArray(c)) continue;
+    let s = c.scenes;
+    if (typeof s === 'string') { try { s = JSON.parse(s); } catch { s = null; } }
+    if (Array.isArray(s) && s.length) return {...c, scenes: s};
+  }
+  return null;
 }
 
 async function callModel() {
@@ -125,7 +144,7 @@ else {
 }
 plan.voice = plan.voice || voice;
 // Whatever the planner wrote, the outro carries the real handle.
-const outro = [...(plan.scenes || [])].reverse().find((x) => x && x.type === 'outro');
+const outro = [...(Array.isArray(plan.scenes) ? plan.scenes : [])].reverse().find((x) => x && x.type === 'outro');
 if (outro) outro.sub = HANDLE;
 const errs = validatePlan(plan, minutes);
 if (errs.length) { console.error('INVALID plan', errs); process.exit(2); }
