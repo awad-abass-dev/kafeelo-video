@@ -88,6 +88,13 @@ try {
   assert.equal(sb.calls.find((c) => c[0] === 'ya_video_fail')[1].p_stage, 'credit');
   passed++;
 
+  // 3b. A short balance under a different code name still reads as insufficient, not billing.
+  scenario({ya_spend: {rows: {ok: false, error: 'insufficient_balance', balance: 0, need: 25}}});
+  r = await startVideo(base);
+  assert.equal(r.reason, 'insufficient');
+  assert.equal(sb.calls.find((c) => c[0] === 'ya_video_fail')[1].p_stage, 'credit');
+  passed++;
+
   // 4. A spend that throws is a failure, never a pass.
   scenario({ya_spend: {throw: 'network'}});
   r = await startVideo(base);
@@ -127,7 +134,7 @@ try {
   assert.ok(msg.includes('25') && msg.includes('5') && msg.includes('اشحن'), msg);
   passed++;
 
-  console.log(`PASS ${passed} groups: charge then dispatch, ok-but-zero trap, short balance, spend error, dispatch error, no server token, bad phone, message`);
+  console.log(`PASS ${passed} groups: charge then dispatch, ok-but-zero trap, short balance (two code names), spend error, dispatch error, no server token, bad phone, message`);
 } finally {
   rmSync(dir, {recursive: true, force: true});
 }

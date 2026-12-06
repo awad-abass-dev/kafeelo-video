@@ -86,15 +86,17 @@ export async function startVideo({ session, platform, chat, phone, minutes, voic
 
   // Charge against the job id, so the movement is traceable back to this video.
   const pay = await spendForVideo({ phone, channel: platform, ref: row.id });
+  // The ledger's own error code for a short balance is not ours to guess: match it loosely.
+  const short = /insufficient|not_enough|no_credit|balance|رصيد/i.test(String(pay.error || ''));
   if (!pay.ok) {
     // Close the row: a queued row would block this chat with "busy" forever.
     await sbRpc('ya_video_fail', {
       p_key: process.env.VIDEO_WORKER_KEY || '', p_id: row.id,
-      p_stage: pay.error === 'insufficient_credit' ? 'credit' : 'billing',
+      p_stage: short ? 'credit' : 'billing',
     }).catch(() => {});
     return {
       ok: false,
-      reason: pay.error === 'insufficient_credit' ? 'insufficient' : 'billing',
+      reason: short ? 'insufficient' : 'billing',
       need: pay.need, balance: pay.balance, detail: pay.error,
     };
   }
