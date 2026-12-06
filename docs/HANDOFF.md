@@ -87,6 +87,7 @@ the chat id as `p_phone` on Telegram would charge nothing and look like a succes
 | `test/credit-paths.mjs` | 9 groups: the charge path, including the ok-but-charged-zero trap |
 | `test/request-parse.mjs` | 15 cases: phrasings that start a video, mentions that must not |
 | `scripts/smoke.mjs` | one-command pipeline smoke test: creates a row, dispatches it, never charges |
+| `.github/workflows/render.yml` | also keeps the rendered clip as a workflow artifact for 7 days |
 
 Run all three tests with `node test/job-paths.mjs && node test/credit-paths.mjs && node test/request-parse.mjs`.
 They need no network, no key and no customer.
@@ -138,11 +139,13 @@ and dispatch it yourself (below). The charge is the only hop that needs the row 
 `scripts/smoke.mjs` does steps 1 and 2 below in one command:
 
     SB_KEY=<publishable key> GITHUB_TOKEN=<contents:write token> \
-      node scripts/smoke.mjs --chat <chat id> --topic "القهوة" --minutes 1 --confirm-notified
+      node scripts/smoke.mjs --chat <chat id> --topic "القهوة" --minutes 1 \
+        --confirm-notified --window-open "inbound at 13:22"
 
-Add `--dry-run` to see the two requests without sending them. The script refuses to dispatch
-without `--confirm-notified`: an unexplained test clip on a real customer channel reads as a
-glitch, so the owner is told a test is coming before it goes, every time.
+Add `--dry-run` to see the two requests without sending them. Two hard gates: `--confirm-notified`
+(the owner has been told a test clip is coming; an unexplained video on a real customer channel
+reads as a glitch) and, on WhatsApp, `--window-open <evidence>` (the target has messaged the bot
+recently, so the 24 hour window is open). The evidence text is recorded on the row's session.
 
 WhatsApp delivery only works inside the 24 hour customer service window, which opens when the user
 messages the business (Meta, "Service messages"; Twilio reports the closed window as error 63016).

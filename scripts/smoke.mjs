@@ -6,8 +6,12 @@
 //
 //   node scripts/smoke.mjs --chat 201130030712 --platform whatsapp --topic "القهوة" [--minutes 1] [--dry-run] --confirm-notified
 //
-// --confirm-notified is required to send anything: an unexplained test clip arriving on a real
-// customer channel reads as a glitch, so the owner is told first, every time.
+// Two hard gates, both required to send anything:
+//   --confirm-notified  the owner has been told a test clip is coming. An unexplained video on a
+//                       real customer channel reads as a glitch.
+//   --window-open TEXT  the evidence that the WhatsApp 24 hour customer service window is open,
+//                       i.e. that the target messaged the bot recently. Queuing a send outside the
+//                       window just fails at delivery. The text is recorded on the row's session.
 //
 // WhatsApp only accepts a free-form message inside the 24 hour customer service window, which
 // opens when the user messages the business. Outside it the delivery step is refused and the job
@@ -29,6 +33,7 @@ const flag = (name, dflt) => {
 };
 const dry = args.includes('--dry-run');
 const notified = args.includes('--confirm-notified');
+const windowEvidence = flag('window-open', '');
 
 const chat = flag('chat', '');
 const platform = flag('platform', 'whatsapp');
@@ -44,13 +49,18 @@ if (!dry && !notified) {
   console.error('refusing to dispatch: pass --confirm-notified once the owner knows a test clip is coming.');
   process.exit(64);
 }
+if (!dry && platform === 'whatsapp' && !windowEvidence) {
+  console.error('refusing to dispatch: pass --window-open "<evidence of a recent inbound message>" ' +
+    'so the send cannot land outside the 24 hour window.');
+  process.exit(64);
+}
 if (!dry && !SB_KEY) { console.error('missing SB_KEY'); process.exit(78); }
 if (!dry && !TOKEN) { console.error('missing GITHUB_TOKEN (Contents: write on the render repo)'); process.exit(78); }
 
 const newRow = {
   url: `${SB_URL}/rest/v1/rpc/ya_video_new`,
   body: {
-    p_session: `smoke:${Date.now()}`,
+    p_session: `smoke:${Date.now()}${windowEvidence ? ' window:' + windowEvidence : ''}`.slice(0, 120),
     p_platform: platform,
     p_chat: String(chat),
     p_topic: topic,

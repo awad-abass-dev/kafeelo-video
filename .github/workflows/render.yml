@@ -61,6 +61,14 @@ jobs:
         run: |
           echo render > stage.txt
           npx remotion render index.jsx V out.mp4 --crf=28 --concurrency=4
+      - name: Keep the rendered clip (7 days, so a run can be checked after the fact)
+        if: steps.fetch.outputs.skip != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: clip-${{ github.run_id }}
+          path: out.mp4
+          retention-days: 7
+          if-no-files-found: ignore
       - name: Deliver to the customer and close the job
         if: steps.fetch.outputs.skip != 'true'
         env:
@@ -71,8 +79,8 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           WHATSAPP_TOKEN: ${{ secrets.WHATSAPP_TOKEN }}
           WHATSAPP_PHONE_ID: ${{ secrets.WHATSAPP_PHONE_ID }}
-          CREDIT_RPC: ${{ vars.CREDIT_RPC }}
-          CREDIT_COST_PER_MINUTE: ${{ vars.CREDIT_COST_PER_MINUTE }}
+          SITE_HOOK_URL: ${{ vars.SITE_HOOK_URL }}
+          SITE_HOOK_KEY: ${{ secrets.SITE_HOOK_KEY }}
         run: |
           echo deliver > stage.txt
           node job.mjs deliver "$JOB_ID"
@@ -86,4 +94,6 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           WHATSAPP_TOKEN: ${{ secrets.WHATSAPP_TOKEN }}
           WHATSAPP_PHONE_ID: ${{ secrets.WHATSAPP_PHONE_ID }}
+          SITE_HOOK_URL: ${{ vars.SITE_HOOK_URL }}
+          SITE_HOOK_KEY: ${{ secrets.SITE_HOOK_KEY }}
         run: node job.mjs fail "$JOB_ID"
