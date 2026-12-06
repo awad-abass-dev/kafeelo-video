@@ -146,10 +146,14 @@ async function fetchJob(id) {
     console.log(`job ${id} refused: chat ${job.chat} on ${job.platform} is not an active account`);
     return;
   }
-  if (!job.scenes) throw new Error('job has no scene plan');
-  fs.writeFileSync('scenes.json', JSON.stringify(job.scenes));
+  // A row arrives with a topic, not a plan. If the site already stored a plan, use it; otherwise
+  // the plan step writes it and stores it back, so a retry never plans twice.
+  if (job.scenes) fs.writeFileSync('scenes.json', JSON.stringify(job.scenes));
+  else fs.writeFileSync('topic.txt', String(job.topic || ''));
+  fs.writeFileSync('voice.txt', String(job.voice || 'eg'));
   fs.writeFileSync('minutes.txt', String(job.minutes ?? 3));
-  console.log(`fetched job ${id}: ${job.platform}, ${job.minutes} min, voice ${job.voice}`);
+  console.log(`fetched job ${id}: ${job.platform}, ${job.minutes} min, voice ${job.voice}, ` +
+    `plan ${job.scenes ? 'already stored' : 'to be written'}`);
 }
 
 function reencode(crf = 33) {
@@ -297,15 +301,24 @@ async function fail(id) {
   console.log(`job ${id} failed at ${stage}`);
 }
 
+// Stores the plan the plan step wrote, so a retry reuses it instead of planning again.
+async function storeScenes(id) {
+  requireEnv();
+  const plan = readJson('scenes.json');
+  if (!plan) throw new Error('no scenes.json to store');
+  await rpc('ya_video_set_scenes', {p_key: WORKER_KEY, p_id: id, p_scenes: plan});
+  console.log(`plan stored on row ${id}: ${(plan.scenes || []).length} scenes`);
+}
+
 const [cmd, id] = process.argv.slice(2);
 if (cmd === 'check') {
   checkConfig();
-} else if (!id || !['fetch', 'deliver', 'fail'].includes(cmd)) {
-  console.error('usage: node job.mjs check | fetch|deliver|fail <job_id>');
+} else if (!id || !['fetch', 'deliver', 'fail', 'scenes'].includes(cmd)) {
+  console.error('usage: node job.mjs check | fetch|deliver|fail|scenes <job_id>');
   process.exit(64);
 } else {
   try {
-    await ({fetch: fetchJob, deliver, fail})[cmd](id);
+    await ({fetch: fetchJob, deliver, fail, scenes: storeScenes})[cmd](id);
   } catch (e) {
     // Never log provider bodies: this repo is public.
     console.error(e.message);

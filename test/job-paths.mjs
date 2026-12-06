@@ -29,6 +29,7 @@ const server = http.createServer(async (req, res) => {
     if (fn.startsWith('ya_credit')) { state.charges.push(args); return json(null, 204); }
     if (fn === 'ya_video_done') { state.done = args; return json(null, 204); }
     if (fn === 'ya_video_fail') { state.failed = args; return json(null, 204); }
+    if (fn === 'ya_video_set_scenes') { state.scenes = args; return json(null, 204); }
     return json({message: 'unknown rpc ' + fn}, 404);
   }
   if (p.startsWith('/bot') && p.endsWith('/sendVideo')) {
@@ -65,7 +66,7 @@ function setup(over = {}) {
     job: {id: 'j1', session: 'tg:555', platform: 'telegram', chat: '555', minutes: 1, voice: 'eg',
       status: 'queued', scenes: {title: 't', voice: 'eg', scenes: []}, message_id: null},
     calls: [], videos: 0, uploads: 0, messages: [], waMessages: [], done: null, failed: null,
-    hooks: [], hookDown: false,
+    hooks: [], hookDown: false, scenes: null,
     gate: {allowed: true, reason: 'ok'}, charges: [], ...over,
   };
   const dir = mkdtempSync(path.join(tmpdir(), 'job-test-'));
@@ -117,16 +118,23 @@ try {
   assert.equal(state.failed, null);
   passed++;
 
-  // 4. A row with no scene plan: the destination is still saved, so the customer can be told.
+  // 4. A row with no plan is normal now: the fetch saves the topic, and the plan step writes it.
   d = setup({job: {id: 'j1', session: 'tg:555', platform: 'telegram', chat: '555', minutes: 1,
-    voice: 'eg', status: 'queued', scenes: null, message_id: null}});
+    voice: 'eg', status: 'queued', scenes: null, topic: 'القهوة', message_id: null}});
   r = await run(d, 'fetch');
-  assert.equal(r.code, 1);
-  assert.ok(readFileSync(path.join(d, 'meta.json'), 'utf8').includes('555'));
-  r = await run(d, 'fail', {STAGE: 'fetch'});
   assert.equal(r.code, 0, r.output);
-  assert.equal(state.failed.p_stage, 'fetch');
-  assert.equal(state.messages.length, 1);
+  assert.ok(readFileSync(path.join(d, 'meta.json'), 'utf8').includes('555'));
+  assert.equal(readFileSync(path.join(d, 'topic.txt'), 'utf8'), 'القهوة');
+  assert.equal(existsSync(path.join(d, 'scenes.json')), false);
+  assert.equal(readFileSync(path.join(d, 'voice.txt'), 'utf8'), 'eg');
+  passed++;
+
+  // 4b. Storing the plan writes it to the row, so a retry reuses it.
+  writeFileSync(path.join(d, 'scenes.json'), JSON.stringify({title: 't', voice: 'eg', scenes: []}));
+  r = await run(d, 'scenes');
+  assert.equal(r.code, 0, r.output);
+  assert.equal(state.scenes.p_id, 'j1');
+  assert.equal(state.scenes.p_key, 'wk');
   passed++;
 
   // 5. WhatsApp delivery: upload the bytes, then send a video message by media id.
@@ -272,7 +280,7 @@ try {
   assert.ok(/site hook not configured/.test(r.output), r.output);
   passed++;
 
-  console.log(`PASS ${passed} groups: fetch, telegram deliver, post-delivery suppression, missing plan, whatsapp deliver, rejected send, stage messages, refused chat, allowed chat, named missing secret, preflight, channel-specific secrets, site hook delivered, site hook failed, hook down, hook off, hook-down fallback`);
+  console.log(`PASS ${passed} groups: fetch, telegram deliver, post-delivery suppression, topic without a plan, plan stored, whatsapp deliver, rejected send, stage messages, refused chat, allowed chat, named missing secret, preflight, channel-specific secrets, site hook delivered, site hook failed, hook down, hook off, hook-down fallback`);
 } finally {
   server.close();
   for (const dir of dirs) rmSync(dir, {recursive: true, force: true});

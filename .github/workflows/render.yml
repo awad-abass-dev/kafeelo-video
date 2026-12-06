@@ -51,6 +51,19 @@ jobs:
           echo fetch > stage.txt
           node job.mjs fetch "$JOB_ID"
           if [ -f skip.txt ]; then echo "skip=true" >> "$GITHUB_OUTPUT"; fi
+          if [ -f scenes.json ]; then echo "have_scenes=true" >> "$GITHUB_OUTPUT"; fi
+      - name: Write the scene plan
+        if: steps.fetch.outputs.skip != 'true' && steps.fetch.outputs.have_scenes != 'true'
+        env:
+          JOB_ID: ${{ github.event.client_payload.job_id || github.event.inputs.job_id }}
+          SB_KEY: ${{ secrets.SB_KEY }}
+          VIDEO_WORKER_KEY: ${{ secrets.VIDEO_WORKER_KEY }}
+          PLAN_PROVIDER: ${{ vars.PLAN_PROVIDER || 'stub' }}
+          GROQ_KEY: ${{ secrets.GROQ_KEY }}
+        run: |
+          echo plan > stage.txt
+          REQUEST_TEXT="$(cat topic.txt)" MINUTES="$(cat minutes.txt)" VOICE="$(cat voice.txt)" node make-plan.mjs
+          node job.mjs scenes "$JOB_ID"
       - name: Voice and frame plan
         if: steps.fetch.outputs.skip != 'true'
         env:
