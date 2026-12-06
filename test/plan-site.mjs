@@ -77,7 +77,7 @@ try {
   mode = 'ok';
   r = await run({SITE_HOOK_KEY: ''});
   assert.equal(r.code, 1, r.output);
-  assert.ok(/SITE_HOOK_KEY is not set/.test(r.output), r.output);
+  assert.ok(/neither SITE_HOOK_KEY nor VIDEO_WORKER_KEY is set/.test(r.output), r.output);
   passed++;
 
   // 4. No URL at all is named too.
