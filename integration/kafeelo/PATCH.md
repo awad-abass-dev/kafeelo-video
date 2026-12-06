@@ -164,3 +164,30 @@ Requirements on the site side:
 - Read the charged amount from the ledger for that ref, never from the request body.
 - Answer 200 with `{ok:true}`, or 409 when it was already processed. Any other status makes the
   worker log the failure and carry on; the customer's delivery is never undone by a hook error.
+
+## Speech: POST /api/video/tts (not built yet, contract agreed)
+
+The worker holds no speech key, same as the plan step. It calls the site once per scene.
+
+Request, `x-video-hook` auth, same secret as the other two endpoints:
+
+    {"text": "<the scene's voice line, verbatim>", "voice": "eg" | "sd",
+     "gender": "female" | "male", "style": "<optional delivery note, may be empty>"}
+
+Response: 200 with the audio bytes as the body, `Content-Type: audio/wav` or `audio/mpeg`. The
+worker writes the bytes straight to disk and reads the duration with ffprobe, so any format ffmpeg
+can decode works. A non-2xx status is reported as `tts endpoint <status>: <first 200 chars>` and the
+job fails at stage `tts`; an empty body is an error too, never a silent silent clip.
+
+Notes for the site side:
+- `voice` is the language choice, not a voice id: `eg` is Egyptian, `sd` is Standard Arabic as the
+  fallback for Sudanese. Pick the Gemini voice for each inside the endpoint, and honour `gender`.
+- `style` is where a natural-delivery instruction goes, for example asking for an ordinary speaking
+  voice rather than an announcer. The worker sends whatever the plan carries, or `TTS_STYLE`.
+- One call per scene, up to 15 per job, and the texts are short (a few hundred characters each).
+  Sequential is fine; the worker waits on each one.
+- Keep the response under a few hundred KB per scene. The worker does not stream.
+
+Worker side, already in place: `TTS_PROVIDER=site` selects it, `SITE_TTS_URL` must be set,
+`SITE_HOOK_KEY` or `VIDEO_WORKER_KEY` is the auth. `TTS_PROVIDER=edge` remains the free fallback,
+`none` renders on-screen text only.
