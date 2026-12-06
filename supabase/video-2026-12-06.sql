@@ -32,6 +32,7 @@ begin
 end $$;
 
 -- Called by the bot webhook. Caps itself: 3 videos per chat per day, 1 to 10 minutes,
+-- PLACEHOLDER until the real credit ledger is wired (a video should be a 'usage' movement):
 -- topic length bounded, and it refuses when the same chat already has a job in flight.
 create or replace function public.ya_video_new(
   p_session text, p_platform text, p_chat text, p_topic text, p_minutes int default 3, p_voice text default 'eg'
