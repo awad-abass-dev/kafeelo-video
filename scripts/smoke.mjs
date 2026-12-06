@@ -89,7 +89,19 @@ if (!r.ok) {
 }
 const row = (Array.isArray(JSON.parse(text)) ? JSON.parse(text)[0] : JSON.parse(text)) || {};
 if (!row.id) { console.error('ya_video_new returned no id: ' + text.slice(0, 200)); process.exit(1); }
-console.log(`row ${row.id} queued, ${row.minutes} min`);
+// The whole create response, so a charging create function shows its hand here.
+console.log('create response: ' + JSON.stringify(row));
+
+// Nothing may cost this account anything, so a create that reports a charge aborts the run.
+const chargedLike = ['charged', 'credits', 'cost', 'price', 'amount']
+  .map((k) => Number(row[k]))
+  .filter((n) => Number.isFinite(n) && n > 0);
+if (chargedLike.length) {
+  console.error('ABORT: creating the row reported a charge (' + chargedLike.join(', ') + '). ' +
+    `Row ${row.id} is queued and must be closed with ya_video_fail and the worker key. Not dispatching.`);
+  process.exit(1);
+}
+console.log(`row ${row.id} queued, ${row.minutes} min, no charge reported`);
 
 const d = await fetch(`https://api.github.com/repos/${REPO}/dispatches`, {
   method: 'POST',
