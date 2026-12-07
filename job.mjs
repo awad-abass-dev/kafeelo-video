@@ -44,6 +44,22 @@ function requireEnv(platform) {
   }
 }
 
+// The site holds the channel tokens and posts the file itself, so a job on a channel the worker will
+// never send on must not demand that channel's token. On 2026-12-07 this demand stopped two real
+// Telegram jobs at the fetch step with "missing secret(s): TELEGRAM_BOT_TOKEN" while the site could
+// deliver perfectly well. Only a direct send needs the token.
+const siteDelivers = () => !!SITE_DELIVER_URL;
+
+function requireEnvForJob(platform) {
+  const channel = siteDelivers() ? [] : (REQUIRED[platform] || []);
+  const miss = [...REQUIRED.base, ...channel].filter((n) => !process.env[n]);
+  if (miss.length) {
+    const e = new Error(`missing secret(s): ${miss.join(', ')}`);
+    e.config = true;
+    throw e;
+  }
+}
+
 // The preflight cannot know a job's platform before it reads the row, so only the base secrets
 // stop it here. A missing channel token stops the run at fetch, naming itself, and only for a job
 // on that channel: a WhatsApp job must not be blocked by an absent Telegram token.
@@ -57,8 +73,11 @@ function checkConfig() {
   const channelMissing = rowsOut.filter((r) => !r[2] && r[0] !== 'base');
   if (baseMissing.length) { console.log(`\n${baseMissing.length} missing (base)`); process.exitCode = 78; return; }
   if (channelMissing.length) {
-    console.log(`\nbase present; a ${channelMissing.map((r) => r[0]).join('/')} job would stop at fetch ` +
-      `until ${channelMissing.map((r) => r[1]).join(', ')} is set`);
+    const what = `a ${channelMissing.map((r) => r[0]).join('/')} job would stop at fetch until ` +
+      `${channelMissing.map((r) => r[1]).join(', ')} is set`;
+    console.log(siteDelivers()
+      ? `\nbase present; ${what} - not needed while SITE_DELIVER_URL is set, because the site posts the file`
+      : `\nbase present; ${what}`);
     return;
   }
   console.log('\nall present');
@@ -142,8 +161,9 @@ async function accountAllowed(job) {
 async function fetchJob(id) {
   requireEnv();
   const job = await jobRow(id);
-  // Now the platform is known, so a missing token for THIS channel stops the run by name.
-  requireEnv(job.platform);
+  // Now the platform is known. A missing token for THIS channel stops the run by name, but only when
+  // the worker is the one that would post on it.
+  requireEnvForJob(job.platform);
   // Write the destination before anything can fail, so a later fail() can still reach the customer.
   fs.writeFileSync('meta.json', JSON.stringify(metaFor(job)));
   // A dispatch that arrives twice must not render or send twice. The site retries a dispatch that
@@ -280,7 +300,7 @@ async function deliver(id) {
   const meta = metaFor(job);
   const limit = LIMITS[meta.platform];
   if (!limit) throw new Error(`platform ${meta.platform} has no delivery path`);
-  requireEnv(meta.platform);
+  requireEnvForJob(meta.platform);
 
   // A previous attempt may have already sent the file. Never send it twice.
   const saved = readJson(RECEIPT);
@@ -362,12 +382,19 @@ async function fail(id) {
   // it has no refund path, which is why it is not the first choice.
   const reported = await reportOutcome({job_id: id, outcome: 'failed', stage,
     platform: meta ? meta.platform : null, minutes: meta ? meta.minutes : null});
-  if (reported) console.log(`row ${id} left to the site to close and settle`);
-  else await rpc('ya_video_fail', {p_key: WORKER_KEY, p_id: id, p_stage: stage});
-  if (refused) { console.log(`job ${id} refused, no notice sent`); return; }
-  if (!meta || !meta.chat) { console.error('customer not notified: no destination'); return; }
-  try { await notifyCustomer(meta, MESSAGES[stage]); }
-  catch (e) { console.error(`customer notice failed: ${e.message}`); }
+  if (reported) {
+    // The site owns the row, the refund and the customer message from here. A direct notice on top
+    // of that either duplicates it or fails on a channel token the worker no longer needs to hold.
+    console.log(`row ${id} left to the site to close, settle and tell the customer`);
+  } else {
+    await rpc('ya_video_fail', {p_key: WORKER_KEY, p_id: id, p_stage: stage});
+    if (refused) { console.log(`job ${id} refused, no notice sent`); return; }
+    if (!meta || !meta.chat) { console.error('customer not notified: no destination'); return; }
+    const miss = missingSecrets(meta.platform);
+    if (miss.length) { console.error(`customer not notified: ${miss.join(', ')} not set`); return; }
+    try { await notifyCustomer(meta, MESSAGES[stage]); }
+    catch (e) { console.error(`customer notice failed: ${e.message}`); }
+  }
   console.log(`job ${id} failed at ${stage}`);
 }
 

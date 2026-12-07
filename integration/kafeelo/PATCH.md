@@ -181,6 +181,17 @@ Answer 200 with `{ok:true, message_id:"..."}` and the worker closes the row with
 answer is logged verbatim, status plus body, so the run log carries the site's own account of what it
 did.
 
+**The worker needs no channel token when the site delivers.** `SITE_DELIVER_URL` set means the site
+posts the file, so a Telegram job runs with no `TELEGRAM_BOT_TOKEN` on this repo. Before 2026-12-07 the
+fetch step demanded the channel token anyway and stopped two real Telegram rows at stage `fetch` with
+`missing secret(s): TELEGRAM_BOT_TOKEN`, while the site could have delivered both. The token is only
+required when `SITE_DELIVER_URL` is unset and the worker sends directly.
+
+**A failure the site accepted is the site's message to send.** When the hook takes the failure report,
+the site closes the row, settles the credit and tells the customer, and the worker sends nothing. The
+worker only notifies the customer directly when the hook is unset or refused the report, and only if
+it holds that channel's token.
+
 **409 means the site is already sending this job** (`{"ok":false,"error":"in_progress"}`). The worker
 waits and retries: three attempts at 0 s, 5 s and 15 s, configurable with `SITE_DELIVER_RETRY_MS`.
 Before that, a single 409 failed a run whose video was fine (2026-12-06 14:54). 408, 429 and 5xx are

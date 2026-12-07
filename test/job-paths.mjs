@@ -261,6 +261,27 @@ try {
   assert.ok(!existsSync(path.join(d, 'scenes.json')), 'nothing renders for a channel it cannot send on');
   passed++;
 
+  // 11c. When the site delivers, a Telegram job runs with no Telegram token: the worker never posts
+  //      on that channel. This is the shape that stopped two real jobs at fetch on 2026-12-07.
+  d = setup();
+  r = await run(d, 'fetch', {TELEGRAM_BOT_TOKEN: '', SITE_DELIVER_URL: base + '/deliver'});
+  assert.equal(r.code, 0, r.output);
+  assert.ok(existsSync(path.join(d, 'scenes.json')), r.output);
+  assert.ok(!existsSync(path.join(d, 'skip.txt')));
+  r = await run(d, 'deliver', {TELEGRAM_BOT_TOKEN: '', SITE_DELIVER_URL: base + '/deliver'});
+  assert.equal(r.code, 0, r.output);
+  assert.equal(state.delivers.length, 1, 'the site delivered it');
+  assert.equal(state.done.p_message_id, 'site-777');
+  passed++;
+
+  // 11d. The preflight says the channel token is not needed while the site delivers, instead of
+  //      warning about a stop that will not happen.
+  d = setup();
+  r = await run(d, 'check', {TELEGRAM_BOT_TOKEN: '', SITE_DELIVER_URL: base + '/deliver'});
+  assert.equal(r.code, 0, r.output);
+  assert.ok(/not needed while SITE_DELIVER_URL is set/.test(r.output), r.output);
+  passed++;
+
   // 12. A delivery reports exactly one 'delivered' outcome to the site, with the shared key and
   //     nothing about the customer in the body.
   d = setup();
@@ -291,6 +312,20 @@ try {
   r = await run(d, 'fail', {STAGE: 'render', SITE_HOOK_URL: base + '/hook', SITE_HOOK_KEY: 'hk'});
   assert.equal(r.code, 0, r.output);
   assert.equal(state.failed.p_stage, 'render');
+  passed++;
+
+  // 13c. When the site took the failure report it also tells the customer, so the worker sends
+  //      nothing: a second notice would duplicate it, and with no channel token it fails outright
+  //      (the real run logged "customer notice failed: telegram notify failed (404)").
+  d = setup();
+  await run(d, 'fetch', {SITE_DELIVER_URL: base + '/deliver'});
+  r = await run(d, 'fail', {STAGE: 'fetch', TELEGRAM_BOT_TOKEN: '', SITE_HOOK_URL: base + '/hook',
+    SITE_HOOK_KEY: 'hk', SITE_DELIVER_URL: base + '/deliver'});
+  assert.equal(r.code, 0, r.output);
+  assert.equal(state.hooks.length, 1, 'the outcome was reported');
+  assert.equal(state.messages.length, 0, 'the site sends the failure message');
+  assert.equal(state.failed, null, 'the site closes the row');
+  assert.ok(!/customer notice failed/.test(r.output), r.output);
   passed++;
 
   // 14. A site hook that is down never fails a job the customer already received.
@@ -386,7 +421,7 @@ try {
   assert.equal(state.delivers.length, 0);
   passed++;
 
-  console.log(`PASS ${passed} groups: fetch, telegram deliver, post-delivery suppression, topic without a plan, plan stored, whatsapp deliver, rejected send, stage messages, refused chat, duplicate dispatch no-op, stuck row recovers, allowed chat, named missing secret, preflight, channel-specific secrets, site hook delivered, site hook failed, hook down, hook off, hook-down fallback, site delivery on telegram, site delivery on whatsapp, deliver 409 clears on retry, deliver retry on 5xx, deliver retry on 409, deliver 4xx, missing run reference`);
+  console.log(`PASS ${passed} groups: fetch, telegram deliver, post-delivery suppression, topic without a plan, plan stored, whatsapp deliver, rejected send, stage messages, refused chat, duplicate dispatch no-op, stuck row recovers, allowed chat, named missing secret, preflight, channel-specific secrets, telegram job with no token while the site delivers, preflight says so, site hook delivered, site hook failed, hook down, hook off, site owns the failure notice, hook-down fallback, site delivery on telegram, site delivery on whatsapp, deliver 409 clears on retry, deliver retry on 5xx, deliver retry on 409, deliver 4xx, missing run reference`);
 } finally {
   server.close();
   for (const dir of dirs) rmSync(dir, {recursive: true, force: true});
