@@ -1,3 +1,5 @@
+import {fitFontSize} from './fit.mjs';
+
 // Spoken length, punctuation-aware. Fitted on six edge-tts ar-EG-SalmaNeural clips rendered
 // 2026-12-06 (18 s to 137 s): 11.4 characters per second of speech, plus 1.1 s at every full stop
 // and 0.13 s at every Arabic comma. Predicted against measured came back within 1.4 s on every clip,
@@ -57,4 +59,28 @@ export function validatePlan(p, minutes){
     for(const k of Object.keys(s)) if(!['type','text','sub','items','voice'].includes(k)) errs.push(`${w}: unknown key ${k}`);
   });
   return errs;
+}
+
+// What the layout can hold, checked before anything is rendered.
+//
+// A stat is a number or a short phrase set huge; a quote is a sentence set large. Past these lengths
+// the scene still renders, because fit.mjs shrinks the text to the frame, but it has stopped being the
+// scene the planner meant. So the planner is told, and nothing fails: on 2026-12-07 a 27-character
+// stat was cut off at both edges of a delivered video, and the fix has to be a warning plus a layout
+// that cannot clip, not a refusal that costs the customer the video they paid for.
+export const TEXT_MAX_CHARS = {stat: 22, quote: 60};
+export const MIN_LEGIBLE_PX = 64;
+
+export function layoutWarnings(p) {
+  const out = [];
+  const scenes = p && Array.isArray(p.scenes) ? p.scenes : [];
+  scenes.forEach((s, i) => {
+    if (!s || typeof s.text !== 'string') return;
+    const t = s.text.trim();
+    const cap = TEXT_MAX_CHARS[s.type];
+    if (cap && t.length > cap) out.push(`scene ${i}: ${s.type} text is ${t.length} chars, over ${cap}; it will be shrunk to fit`);
+    if (fitFontSize(t, {max: 300, min: MIN_LEGIBLE_PX, safeHeight: 620}) <= MIN_LEGIBLE_PX) out.push(`scene ${i}: text is ${t.length} chars, at the ${MIN_LEGIBLE_PX}px floor to stay in frame`);
+    if (s.sub && fitFontSize(s.sub, {max: 72, min: 40, safeHeight: 150}) <= 40) out.push(`scene ${i}: sub is ${s.sub.trim().length} chars, at the 40px floor`);
+  });
+  return out;
 }

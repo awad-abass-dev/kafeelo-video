@@ -1,6 +1,7 @@
 import React from 'react';
 import {registerRoot, Composition, AbsoluteFill, Sequence, Audio, staticFile, useCurrentFrame, interpolate, spring, useVideoConfig} from 'remotion';
 import scenes from './plan.json';
+import {sceneLayout, FRAME} from './fit.mjs';
 const FPS=30;
 const font='"Noto Sans Arabic","Noto Sans",sans-serif';
 // A handle like @Kafeelo_bot inside an RTL paragraph gets bidi-reordered and the @ jumps to the
@@ -11,11 +12,17 @@ const Scene=({s})=>{
  const pop=spring({frame:f,fps,config:{damping:14}});
  const op=interpolate(f,[0,12],[0,1],{extrapolateRight:'clamp'});
  const bg={background:'linear-gradient(135deg,#0f172a,#1e3a8a)',color:'#fff',direction:'rtl',fontFamily:font,justifyContent:'center',alignItems:'center'};
+ // Every size here is measured against the frame by fit.mjs, never assumed. A stat used to be drawn
+ // at a flat 300px whatever it said, so "النيل مصدر الطاقة والاقتصاد" wrapped to three lines and was
+ // cut off at both edges of a delivered video (2026-12-07, row 1de9a5de).
+ const items=Array.isArray(s.items)?s.items:[];
+ const headMax=s.type==='stat'?300:s.type==='title'?210:180;
+ const {head,sub:subSize,item}=sceneLayout(s,{headMax});
  return <AbsoluteFill style={bg}>
-  <div style={{opacity:op,transform:`scale(${0.8+0.2*pop})`,textAlign:'center'}}>
-   <div style={{fontSize:s.type==='stat'?300:(s.text.length>16?116:s.text.length>10?150:190),fontWeight:800,lineHeight:1.15}}>{iso(s.text)}</div>
-   {s.sub&&<div style={{fontSize:72,marginTop:36,color:'#93c5fd'}}>{iso(s.sub)}</div>}
-   {s.items&&s.items.map((it,i)=>{const o=interpolate(f,[20+i*20,35+i*20],[0,1],{extrapolateLeft:'clamp',extrapolateRight:'clamp'});return <div key={i} style={{fontSize:86,margin:'26px 0',opacity:o,transform:`translateX(${(1-o)*80}px)`}}>• {iso(it)}</div>})}
+  <div style={{opacity:op,transform:`scale(${0.8+0.2*pop})`,textAlign:'center',width:FRAME.safeWidth,maxWidth:'92%'}}>
+   <div style={{fontSize:head,fontWeight:800,lineHeight:1.15,overflowWrap:'break-word'}}>{iso(s.text)}</div>
+   {s.sub&&<div style={{fontSize:subSize,marginTop:36,color:'#93c5fd',lineHeight:1.2}}>{iso(s.sub)}</div>}
+   {items.map((it,i)=>{const o=interpolate(f,[20+i*20,35+i*20],[0,1],{extrapolateLeft:'clamp',extrapolateRight:'clamp'});return <div key={i} style={{fontSize:item,margin:'26px 0',opacity:o,transform:`translateX(${(1-o)*80}px)`}}>• {iso(it)}</div>})}
   </div>
  </AbsoluteFill>;
 };

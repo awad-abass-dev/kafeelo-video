@@ -2,7 +2,7 @@
 // PROVIDERS: site (the product's own planner endpoint) | stub (plumbing tests only)
 //            | groq | cloudflare | gemini
 import fs from 'node:fs';
-import {validatePlan, estimatePlanSeconds, speechWarning} from './schema.mjs';
+import {validatePlan, estimatePlanSeconds, speechWarning, layoutWarnings} from './schema.mjs';
 
 const req = process.env.REQUEST_TEXT || '';
 const minutes = Number(process.env.MINUTES || 3);
@@ -175,5 +175,8 @@ if (errs.length) { console.error('INVALID plan', errs); process.exit(2); }
 // how far off it is. The measured audio after TTS is the number that counts.
 const warn = speechWarning(plan, minutes);
 if (warn) console.log(`::warning::${warn}`);
+// Text that will not fit at its natural size is shrunk by the layout, so it still ships; the log says
+// which scene so the prompt can be tightened instead of the customer getting a squashed stat.
+for (const w of layoutWarnings(plan)) console.log(`::warning::${w}`);
 fs.writeFileSync('scenes.json', JSON.stringify(plan, null, 1));
 console.log(`plan ok: ${plan.scenes.length} scenes, provider=${provider}`);

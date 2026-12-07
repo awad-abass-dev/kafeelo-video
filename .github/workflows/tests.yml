@@ -1,0 +1,26 @@
+name: tests
+# The layout test is the guard that a long string cannot reach a customer: on 2026-12-07 a stat scene
+# was drawn at a flat 300px and its text was cut off at both edges of a delivered video. Running these
+# on every push means a regression fails here instead of in someone's video.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: npm ci
+      - name: unit tests
+        run: |
+          fail=0
+          for f in test/*.mjs; do
+            echo "== $f"
+            node "$f" || fail=1
+          done
+          exit $fail

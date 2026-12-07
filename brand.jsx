@@ -2,12 +2,15 @@ import React from 'react';
 import {registerRoot, Composition, AbsoluteFill, Sequence, Audio, staticFile, useCurrentFrame, useVideoConfig, interpolate, spring} from 'remotion';
 import {loadFont} from '@remotion/fonts';
 import plan from './plan.json';
+import {fitFontSize, fitItems} from './fit.mjs';
 
 loadFont({family: 'Cairo', url: staticFile('fonts/Cairo.ttf'), weight: '700'});
 loadFont({family: 'Cairo', url: staticFile('fonts/Cairo.ttf'), weight: '900'});
 
 // Same bidi guard as index.jsx: an @handle must not be reordered by the RTL paragraph.
 const iso=(t)=>{const x=String(t==null?'':t);return /[\u0600-\u06FF]/.test(x)?x:`\u2066${x}\u2069`;};
+// Brand renders 1080x1080, so its safe box is smaller than index.jsx's.
+const SAFE = {safeWidth: 900, safeHeight: 700};
 const ACCENT = '#FF6B00';
 const BG = '#0A0A0A';
 const font = '"Cairo","Noto Sans Arabic",sans-serif';
@@ -47,9 +50,9 @@ const Scene = ({s}) => {
     return (
       <AbsoluteFill style={{justifyContent: 'center', alignItems: 'center', padding: 80}}>
         <div style={{...base, opacity: fade, transform: `scale(${0.86 + 0.14 * pop})`}}>
-          <div style={{fontSize: 200, fontWeight: 900, lineHeight: 1, letterSpacing: -4}}>{s.text}</div>
+          <div style={{fontSize: fitFontSize(s.text, {max: 200, min: 52, ...SAFE, safeHeight: 560}), fontWeight: 900, lineHeight: 1, letterSpacing: -4, overflowWrap: 'break-word'}}>{s.text}</div>
           <div style={{height: 16, width: `${sweep * 78}%`, background: ACCENT, margin: '26px auto 0', borderRadius: 8}} />
-          {s.sub && <div style={{fontSize: 62, fontWeight: 700, marginTop: 34, color: '#fff', opacity: sweep}}>{iso(s.sub)}</div>}
+          {s.sub && <div style={{fontSize: fitFontSize(s.sub, {max: 62, min: 34, safeWidth: 880, safeHeight: 120}), fontWeight: 700, marginTop: 34, color: '#fff', opacity: sweep}}>{iso(s.sub)}</div>}
         </div>
       </AbsoluteFill>
     );
@@ -58,8 +61,8 @@ const Scene = ({s}) => {
     return (
       <AbsoluteFill style={{justifyContent: 'center', alignItems: 'center', padding: 80}}>
         <div style={{...base}}>
-          <div style={{fontSize: s.text.length > 9 ? 108 : s.text.length > 6 ? 132 : 168, fontWeight: 900, color: ACCENT, transform: `scale(${0.9 + 0.1 * pop})`, lineHeight: 1.22, textShadow: `0 0 80px ${ACCENT}66`, whiteSpace: 'pre-wrap'}}>{s.text}</div>
-          {s.sub && <div style={{fontSize: 56, fontWeight: 700, marginTop: 46, opacity: fade}}>{iso(s.sub)}</div>}
+          <div style={{fontSize: fitFontSize(s.text, {max: 168, min: 44, ...SAFE, safeHeight: 520}), fontWeight: 900, color: ACCENT, transform: `scale(${0.9 + 0.1 * pop})`, lineHeight: 1.22, textShadow: `0 0 80px ${ACCENT}66`, whiteSpace: 'pre-wrap'}}>{s.text}</div>
+          {s.sub && <div style={{fontSize: fitFontSize(s.sub, {max: 56, min: 32, safeWidth: 880, safeHeight: 120}), fontWeight: 700, marginTop: 46, opacity: fade}}>{iso(s.sub)}</div>}
         </div>
       </AbsoluteFill>
     );
@@ -68,8 +71,8 @@ const Scene = ({s}) => {
     return (
       <AbsoluteFill style={{justifyContent: 'center', alignItems: 'center', padding: 80}}>
         <div style={{...base}}>
-          <div style={{display: 'inline-block', background: ACCENT, color: BG, fontSize: 86, fontWeight: 900, padding: '34px 74px', borderRadius: 100, transform: `scale(${0.9 + 0.1 * pop})`, boxShadow: `0 24px 70px ${ACCENT}55`}}>{s.text}</div>
-          {s.sub && <div style={{fontSize: 54, fontWeight: 700, marginTop: 46, letterSpacing: 3, opacity: fade}}>{iso(s.sub)}</div>}
+          <div style={{display: 'inline-block', background: ACCENT, color: BG, fontSize: fitFontSize(s.text, {max: 86, min: 36, safeWidth: 720, safeHeight: 420}), fontWeight: 900, padding: '34px 74px', borderRadius: 100, transform: `scale(${0.9 + 0.1 * pop})`, boxShadow: `0 24px 70px ${ACCENT}55`}}>{s.text}</div>
+          {s.sub && <div style={{fontSize: fitFontSize(s.sub, {max: 54, min: 32, safeWidth: 880, safeHeight: 120}), fontWeight: 700, marginTop: 46, letterSpacing: 3, opacity: fade}}>{iso(s.sub)}</div>}
         </div>
       </AbsoluteFill>
     );
@@ -78,11 +81,11 @@ const Scene = ({s}) => {
   return (
     <AbsoluteFill style={{justifyContent: 'center', alignItems: 'center', padding: 90}}>
       <div style={{...base, width: 900, maxWidth: '100%', textAlign: 'right'}}>
-        <div style={{fontSize: 92, fontWeight: 900, marginBottom: 44, opacity: fade}}>{s.text}</div>
+        <div style={{fontSize: fitFontSize(s.text, {max: 92, min: 44, ...SAFE, safeHeight: 220}), fontWeight: 900, marginBottom: 44, opacity: fade}}>{s.text}</div>
         {(s.items || []).map((it, i) => {
           const o = interpolate(f, [14 + i * 12, 28 + i * 12], [0, 1], {extrapolateLeft: 'clamp', extrapolateRight: 'clamp'});
           return (
-            <div key={i} style={{display: 'flex', alignItems: 'center', justifyContent: 'flex-start', gap: 26, fontSize: 66, fontWeight: 700, margin: '20px 0', opacity: o, transform: `translateX(${(1 - o) * 90}px)`}}>
+            <div key={i} style={{display: 'flex', alignItems: 'center', justifyContent: 'flex-start', gap: 26, fontSize: fitItems(s.items, {max: 66, min: 34, safeWidth: 760, safeHeight: 150}), fontWeight: 700, margin: '20px 0', opacity: o, transform: `translateX(${(1 - o) * 90}px)`}}>
               <span style={{width: 22, height: 22, background: ACCENT, borderRadius: 4, display: 'inline-block', flex: '0 0 auto'}} />
               <span>{it}</span>
             </div>
