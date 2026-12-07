@@ -39,6 +39,9 @@ jobs:
           npm ci
       - name: Fetch the job row
         id: fetch
+        # SITE_DELIVER_URL tells the worker the site posts the file, so it has to be here as well as in
+        # the deliver step. Without it, fetch demands the channel token and a Telegram job stops at
+        # stage fetch (2026-12-07, run 47831508540, "missing secret(s): TELEGRAM_BOT_TOKEN").
         env:
           JOB_ID: ${{ github.event.client_payload.job_id || github.event.inputs.job_id }}
           SB_URL: ${{ secrets.SB_URL }}
@@ -47,6 +50,7 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           WHATSAPP_TOKEN: ${{ secrets.WHATSAPP_TOKEN }}
           WHATSAPP_PHONE_ID: ${{ secrets.WHATSAPP_PHONE_ID }}
+          SITE_DELIVER_URL: ${{ vars.SITE_DELIVER_URL || 'https://sanad-gilt-nine.vercel.app/api/video/deliver' }}
         run: |
           echo fetch > stage.txt
           node job.mjs fetch "$JOB_ID"
@@ -121,6 +125,7 @@ jobs:
         if: failure()
         env:
           JOB_ID: ${{ github.event.client_payload.job_id || github.event.inputs.job_id }}
+          SITE_DELIVER_URL: ${{ vars.SITE_DELIVER_URL || 'https://sanad-gilt-nine.vercel.app/api/video/deliver' }}
           SB_URL: ${{ secrets.SB_URL }}
           SB_KEY: ${{ secrets.SB_KEY }}
           VIDEO_WORKER_KEY: ${{ secrets.VIDEO_WORKER_KEY }}

@@ -282,6 +282,23 @@ try {
   assert.ok(/not needed while SITE_DELIVER_URL is set/.test(r.output), r.output);
   passed++;
 
+  // 11e. The workflow itself must hand SITE_DELIVER_URL to the fetch step. The worker decides from
+  //      that variable whether it needs a channel token, and on 2026-12-07 the variable was only on
+  //      the deliver step, so fetch demanded a Telegram token the worker would never use and the job
+  //      died at stage fetch anyway. A static check, because the offline suite cannot see the workflow.
+  {
+    const yml = readFileSync(path.resolve('.github/workflows/render.yml'), 'utf8').split('\n');
+    const stepEnv = (name) => {
+      const at = yml.findIndex((l) => l.trim() === `- name: ${name}`);
+      assert.ok(at >= 0, `step ${name} is missing from the workflow`);
+      const next = yml.findIndex((l, i) => i > at && /^\s{6}- name:/.test(l));
+      return yml.slice(at, next < 0 ? yml.length : next).join('\n');
+    };
+    assert.ok(/SITE_DELIVER_URL/.test(stepEnv('Fetch the job row')), 'fetch needs SITE_DELIVER_URL');
+    assert.ok(/SITE_DELIVER_URL/.test(stepEnv('Deliver to the customer and close the job')), 'deliver needs it too');
+    passed++;
+  }
+
   // 12. A delivery reports exactly one 'delivered' outcome to the site, with the shared key and
   //     nothing about the customer in the body.
   d = setup();
@@ -421,7 +438,7 @@ try {
   assert.equal(state.delivers.length, 0);
   passed++;
 
-  console.log(`PASS ${passed} groups: fetch, telegram deliver, post-delivery suppression, topic without a plan, plan stored, whatsapp deliver, rejected send, stage messages, refused chat, duplicate dispatch no-op, stuck row recovers, allowed chat, named missing secret, preflight, channel-specific secrets, telegram job with no token while the site delivers, preflight says so, site hook delivered, site hook failed, hook down, hook off, site owns the failure notice, hook-down fallback, site delivery on telegram, site delivery on whatsapp, deliver 409 clears on retry, deliver retry on 5xx, deliver retry on 409, deliver 4xx, missing run reference`);
+  console.log(`PASS ${passed} groups: fetch, telegram deliver, post-delivery suppression, topic without a plan, plan stored, whatsapp deliver, rejected send, stage messages, refused chat, duplicate dispatch no-op, stuck row recovers, allowed chat, named missing secret, preflight, channel-specific secrets, telegram job with no token while the site delivers, preflight says so, workflow passes the deliver url, site hook delivered, site hook failed, hook down, hook off, site owns the failure notice, hook-down fallback, site delivery on telegram, site delivery on whatsapp, deliver 409 clears on retry, deliver retry on 5xx, deliver retry on 409, deliver 4xx, missing run reference`);
 } finally {
   server.close();
   for (const dir of dirs) rmSync(dir, {recursive: true, force: true});
