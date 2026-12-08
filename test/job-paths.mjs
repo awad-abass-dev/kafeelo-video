@@ -52,6 +52,13 @@ const server = http.createServer(async (req, res) => {
     }
     return json({ok: true, message_id: 'site-777'});
   }
+  // The GitHub artifacts API, so the worker can resolve the id of the clip it uploaded.
+  if (p.startsWith('/repos/') && p.endsWith('/artifacts')) {
+    state.artifactLookups = (state.artifactLookups || 0) + 1;
+    const runId = (p.match(/runs\/(\d+)\/artifacts/) || [])[1] || '0';
+    if (state.artifactsEmpty) return json({total_count: 0, artifacts: []});
+    return json({total_count: 1, artifacts: [{id: 424242, name: 'clip-' + runId, expired: false}]});
+  }
   if (p === '/hook') {
     state.hooks.push({body: JSON.parse(body.toString() || '{}'), key: req.headers['x-video-hook']});
     if (state.hookDown) return json({error: 'down'}, 500);
@@ -331,6 +338,19 @@ try {
   assert.equal(state.failed.p_stage, 'render');
   passed++;
 
+  // 13b2. A refusal about length keeps its own stage and carries its reason, instead of closing the
+  //       row as "default" with an empty error (row 2de8fa9a, 2026-12-08).
+  d = setup();
+  await run(d, 'fetch');
+  writeFileSync(path.join(d, 'stage.txt'), 'length');
+  writeFileSync(path.join(d, 'error.txt'),
+    'length unreachable: 44.6s of audio for 60s requested (0.783x) after 1 adjustment(s)');
+  r = await run(d, 'fail', {SITE_HOOK_URL: base + '/hook', SITE_HOOK_KEY: 'hk'});
+  assert.equal(r.code, 0, r.output);
+  assert.equal(state.hooks[0].body.stage, 'length', 'the stage was flattened');
+  assert.ok(/44\.6s of audio for 60s/.test(state.hooks[0].body.error || ''), JSON.stringify(state.hooks[0].body));
+  passed++;
+
   // 13c. When the site took the failure report it also tells the customer, so the worker sends
   //      nothing: a second notice would duplicate it, and with no channel token it fails outright
   //      (the real run logged "customer notice failed: telegram notify failed (404)").
@@ -442,6 +462,38 @@ try {
   assert.ok(/deliver endpoint 422/.test(r.output), r.output);
   passed++;
 
+  // 17e. The worker resolves the uploaded clip's id itself and sends it with the call, instead of
+  //      leaving the site to guess. Rows 16beaa91 and 6f9e065f died on that guess on 2026-12-08.
+  d = setup();
+  await run(d, 'fetch');
+  r = await run(d, 'deliver', {SITE_DELIVER_URL: base + '/deliver', GITHUB_TOKEN: 'gh',
+    GITHUB_REPOSITORY: 'o/r', GITHUB_API_URL: base});
+  assert.equal(r.code, 0, r.output);
+  assert.equal(state.delivers[0].body.artifact_id, '424242', 'the artifact id is not in the call');
+  assert.ok(/artifact 424242 for run 47644105082/.test(r.output), r.output);
+  passed++;
+
+  // 17f. artifact_not_found is the site looking before GitHub indexed the clip: retried, and the
+  //      retry delivers.
+  d = setup({deliverStatus: 422, deliverError: 'artifact_not_found', deliverFailFirst: 1});
+  await run(d, 'fetch');
+  r = await run(d, 'deliver', {SITE_DELIVER_URL: base + '/deliver', GITHUB_TOKEN: 'gh',
+    GITHUB_REPOSITORY: 'o/r', GITHUB_API_URL: base});
+  assert.equal(r.code, 0, r.output);
+  assert.equal(state.delivers.length, 2, 'artifact_not_found was not retried');
+  assert.equal(state.done.p_message_id, 'site-777');
+  passed++;
+
+  // 17g. When no artifact ever appears, the retry budget runs out and the run fails, loudly.
+  d = setup({deliverStatus: 422, deliverError: 'artifact_not_found', artifactsEmpty: true});
+  await run(d, 'fetch');
+  r = await run(d, 'deliver', {SITE_DELIVER_URL: base + '/deliver', GITHUB_TOKEN: 'gh',
+    GITHUB_REPOSITORY: 'o/r', GITHUB_API_URL: base});
+  assert.equal(r.code, 1, r.output);
+  assert.equal(state.delivers.length, 3, 'three attempts, then it fails');
+  assert.ok(/artifact_not_found/.test(r.output), r.output);
+  passed++;
+
   // 18. A 4xx is not retried: it will fail the same way again.
   d = setup({deliverStatus: 403});
   await run(d, 'fetch');
@@ -459,7 +511,7 @@ try {
   assert.equal(state.delivers.length, 0);
   passed++;
 
-  console.log(`PASS ${passed} groups: fetch, telegram deliver, post-delivery suppression, topic without a plan, plan stored, whatsapp deliver, rejected send, stage messages, refused chat, duplicate dispatch no-op, stuck row recovers, allowed chat, named missing secret, preflight, channel-specific secrets, telegram job with no token while the site delivers, preflight says so, workflow passes the deliver url, site hook delivered, site hook failed, hook down, hook off, site owns the failure notice, hook-down fallback, site delivery on telegram, site delivery on whatsapp, deliver 409 clears on retry, deliver retry on 5xx, deliver retry on 409, deliver 4xx, no_account retried then delivered, no_account fatal after the budget, missing run reference`);
+  console.log(`PASS ${passed} groups: fetch, telegram deliver, post-delivery suppression, topic without a plan, plan stored, whatsapp deliver, rejected send, stage messages, refused chat, duplicate dispatch no-op, stuck row recovers, allowed chat, named missing secret, preflight, channel-specific secrets, telegram job with no token while the site delivers, preflight says so, workflow passes the deliver url, site hook delivered, site hook failed, hook down, hook off, site owns the failure notice, hook-down fallback, site delivery on telegram, site delivery on whatsapp, deliver 409 clears on retry, deliver retry on 5xx, deliver retry on 409, deliver 4xx, no_account retried then delivered, no_account fatal after the budget, length stage and reason kept, artifact id resolved by the worker, artifact_not_found retried, artifact_not_found fatal, missing run reference`);
 } finally {
   server.close();
   for (const dir of dirs) rmSync(dir, {recursive: true, force: true});

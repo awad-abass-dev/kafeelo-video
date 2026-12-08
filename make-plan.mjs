@@ -27,12 +27,15 @@ if (provider === 'stub' && process.env.ALLOW_STUB !== 'true') {
 
 // 540 characters a spoken minute is what Egyptian Arabic actually measures on edge-tts; see
 // SPEECH in schema.mjs for the punctuation-aware estimate the plan is then checked against.
-const prompt = fs.readFileSync('prompt.md', 'utf8')
+let prompt = fs.readFileSync('prompt.md', 'utf8')
   .replaceAll('{MINUTES}', String(mins))
   .replaceAll('{TOPIC}', req)
   .replaceAll('{SCENES}', String(Math.max(3, Math.round(mins * 4))))
   .replaceAll('{TOTAL_CHARS}', String(Math.round((seconds * CPM) / 60)));
 
+// A revision note is appended below, so this has to stay assignable: as a const it threw
+// "Assignment to constant variable" on the first short one-minute row (2de8fa9a, 2026-12-08) and the
+// gate then refused a job whose only problem was that the planner had written too little.
 // The length gate in build.mjs asks for one more attempt when the spoken audio came out short. Say so
 // plainly, with the measured number, so the planner writes more speech instead of the same plan.
 // (The site provider ignores prompt.md and gets the same seconds it always does; only the model

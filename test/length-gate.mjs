@@ -7,11 +7,23 @@
 // build.mjs that refuses to render outside 20%.
 import {LENGTH, lengthVerdict, charsFor, trimText, trimPlan} from '../length.mjs';
 import fs from 'node:fs';
+import {spawnSync} from 'node:child_process';
 
 let pass = 0; const fails = [];
+
 const check = (name, fn) => { try { fn(); pass++; } catch (e) { fails.push(`${name}: ${e.message}`); } };
 const eq = (a, b, what) => { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${what}: got ${JSON.stringify(a)} want ${JSON.stringify(b)}`); };
 const ok = (c, m) => { if (!c) throw new Error(m); };
+
+check('the planner can be asked again for more speech without crashing', () => {
+  // Row 2de8fa9a (2026-12-08): the revision note did `prompt +=` on a const, so every short row died
+  // with "Assignment to constant variable" and the gate refused a job it had tried to fix.
+  const r = spawnSync(process.execPath, ['make-plan.mjs'], {encoding: 'utf8', env: {...process.env,
+    PLAN_PROVIDER: 'stub', ALLOW_STUB: 'true', REQUEST_TEXT: 'قهوة مختصة', MINUTES: '1', SECONDS: '60',
+    LENGTH_REVISE: '1', MEASURED_SECONDS: '44.6'}});
+  ok(r.status === 0, `exit ${r.status}: ${(r.stderr || '').slice(0, 300)}`);
+  ok(!/Assignment to constant/.test(r.stderr || ''), 'the revision note threw');
+});
 
 check('a video inside 10% of the request renders as it is', () => {
   for (const [m, t] of [[60, 60], [66, 60], [54, 60], [10.4, 10]]) {

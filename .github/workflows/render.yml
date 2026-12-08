@@ -121,6 +121,9 @@ jobs:
           SITE_HOOK_URL: ${{ vars.SITE_HOOK_URL || 'https://sanad-gilt-nine.vercel.app/api/video/hook' }}
           SITE_HOOK_KEY: ${{ secrets.SITE_HOOK_KEY }}
           SITE_DELIVER_URL: ${{ vars.SITE_DELIVER_URL || 'https://sanad-gilt-nine.vercel.app/api/video/deliver' }}
+          # So the worker can look up the id of the clip it just uploaded and send it with the call.
+          # The site guessed it before, and twice in a row it guessed too early (artifact_not_found).
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           echo deliver > stage.txt
           node job.mjs deliver "$JOB_ID"

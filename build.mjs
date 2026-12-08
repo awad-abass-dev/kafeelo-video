@@ -35,6 +35,13 @@ let spoken=0;
 // the planner, never from repeating a sentence here. Returns true only if the plan file changed and
 // still validates.
 function replan(){
+  // The site provider writes the script itself and ignores prompt.md, so asking it again with a
+  // longer request returns the same short script (a one-minute row came back 44.6s twice on
+  // 2026-12-08). There is nothing to ask, and the gate must say so rather than pretend it tried.
+  if((process.env.PLAN_PROVIDER||'')==='site'){
+    console.log('length: the site planner writes the script and takes no longer request, so it cannot be asked again');
+    return false;
+  }
   if(!fs.existsSync('topic.txt')){ console.log('length: no topic.txt, so the planner cannot be asked again'); return false; }
   const env={...process.env, REQUEST_TEXT:fs.readFileSync('topic.txt','utf8').trim(), MINUTES:String(minutes),
     SECONDS:String(targetSec), LENGTH_REVISE:'1', MEASURED_SECONDS:String(spoken)};
@@ -106,6 +113,10 @@ if(!verdict.deliverable){
   // The site owns the customer notice, so name the stage: a refusal about length is not a speech
   // failure, and the customer should be told the length could not be met, not that the voice broke.
   try{ fs.writeFileSync('stage.txt','length'); }catch(e){ /* the notice still goes out */ }
+  // So the row can say why it failed instead of carrying an empty error. Numbers only: this file is
+  // read by the worker, never by the customer.
+  try{ fs.writeFileSync('error.txt',
+    `length unreachable: ${spoken.toFixed(1)}s of audio for ${targetSec}s requested (${verdict.ratio}x) after ${adjustments} adjustment(s)`); }catch(e){ /* the stage still says it */ }
   process.exit(5);
 }
 if(verdict.state!=='ok'){

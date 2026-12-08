@@ -265,6 +265,38 @@ const retryableStatus = (s) => s === 408 || s === 409 || s === 429 || s >= 500;
 // commit delivered fine, so it is transient on the site's side and a finished video must not be
 // thrown away over it. Same backoff as a 409, and the refusal is still fatal after the last try.
 const noAccount = (status, text) => status === 422 && /"error"\s*:\s*"no_account"/.test(String(text || ''));
+// The same for a 422 artifact_not_found. On 2026-12-08 rows 16beaa91 (14:31) and 6f9e065f (14:33)
+// died on it seconds after the upload step printed "Finished uploading artifact content" and a
+// download URL, on the very commit that had delivered fine at 14:20. The artifact existed; the site
+// looked for it before GitHub indexed it. A finished render must not be thrown away over that.
+const artifactMissing = (status, text) => status === 422 && /"error"\s*:\s*"artifact_not_found"/.test(String(text || ''));
+
+const GH_TOKEN = process.env.GITHUB_TOKEN || '';
+const GH_REPO = process.env.GITHUB_REPOSITORY || '';
+const GH_API = process.env.GITHUB_API_URL || 'https://api.github.com';
+
+// The id of the clip this run uploaded, resolved here rather than left to the site to guess. Waits a
+// few seconds for GitHub to list it, because the upload step finishing is not the same moment the
+// API will show it.
+async function artifactIdForRun() {
+  if (ARTIFACT_ID) return ARTIFACT_ID;
+  if (!GH_TOKEN || !GH_REPO || !RUN_ID) return '';
+  for (let attempt = 0; attempt < 6; attempt++) {
+    if (attempt) await sleep(5000);
+    try {
+      const r = await fetch(`${GH_API}/repos/${GH_REPO}/actions/runs/${RUN_ID}/artifacts`, {
+        headers: {Authorization: `Bearer ${GH_TOKEN}`, Accept: 'application/vnd.github+json'},
+        signal: AbortSignal.timeout(15000),
+      });
+      if (!r.ok) continue;
+      const j = await r.json();
+      const list = Array.isArray(j.artifacts) ? j.artifacts : [];
+      const mine = list.find((a) => a && a.name === `clip-${RUN_ID}`) || list[0];
+      if (mine && mine.id) return String(mine.id);
+    } catch (e) { /* a slow API is not a failed delivery */ }
+  }
+  return '';
+}
 
 // The site downloads the asset and sends it on the row's own chat. The site keys the call on job_id,
 // so a repeat is safe there; anything that is not a waitable status is a real refusal and stops.
@@ -272,7 +304,9 @@ async function sendViaSite(meta, bytes) {
   if (!RUN_ID && !ARTIFACT_ID) {
     throw new Error('SITE_DELIVER_URL is set but neither GITHUB_RUN_ID nor ARTIFACT_ID is available');
   }
-  const body = JSON.stringify({id: meta.job_id, run_id: RUN_ID, artifact_id: ARTIFACT_ID,
+  let artifact = await artifactIdForRun();
+  if (artifact) console.log(`artifact ${artifact} for run ${RUN_ID}`);
+  const body = () => JSON.stringify({id: meta.job_id, run_id: RUN_ID, artifact_id: artifact || ARTIFACT_ID,
     platform: meta.platform, minutes: meta.minutes, bytes});
   let lastErr;
   for (let attempt = 0; attempt < DELIVER_WAITS.length; attempt++) {
@@ -282,7 +316,7 @@ async function sendViaSite(meta, bytes) {
         method: 'POST',
         headers: {'Content-Type': 'application/json', 'x-video-worker': WORKER_KEY,
           Authorization: 'Bearer ' + WORKER_KEY},
-        body,
+        body: body(),
         signal: AbortSignal.timeout(120000),
       });
       const text = await r.text();
@@ -295,7 +329,12 @@ async function sendViaSite(meta, bytes) {
         return (j && (j.message_id || j.id)) || 'site-delivered';
       }
       lastErr = new Error(`deliver endpoint ${r.status}: ${text.slice(0, 200)}`);
-      if (!retryableStatus(r.status) && !noAccount(r.status, text)) break;
+      if (artifactMissing(r.status, text) && !artifact) {
+        // Nothing was sent, so look once more: the artifact may have been indexed since.
+        artifact = await artifactIdForRun();
+        if (artifact) console.log(`artifact ${artifact} appeared; retrying the deliver`);
+      }
+      if (!retryableStatus(r.status) && !noAccount(r.status, text) && !artifactMissing(r.status, text)) break;
       if (attempt < DELIVER_WAITS.length - 1) console.log(`${lastErr.message}; retrying in ${DELIVER_WAITS[attempt + 1]}ms`);
     } catch (e) {
       lastErr = e;
@@ -350,6 +389,9 @@ const MESSAGES = {
   render: 'معلش، حصلت مشكلة أثناء تجهيز الفيديو ومقدرتش أكمّله.',
   deliver: 'الفيديو اتعمل، بس حصلت مشكلة وأنا ببعته. هراجع حالة الإرسال قبل ما يتعاد.',
   fetch: 'معلش، مقدرتش أحمّل بيانات طلب الفيديو.',
+  // A refusal about length is its own stage. Without an entry here it was coerced to 'default'
+  // (row 2de8fa9a, 2026-12-08) and the row lost the reason it had been closed.
+  length: 'معلش، مقدرتش أظبط طول الفيديو على الطول اللي طلبته، ومش هبعتهولك ناقص.',
   default: 'معلش، حصلت مشكلة أثناء تجهيز الفيديو.',
 };
 
@@ -389,7 +431,10 @@ async function fail(id) {
   // The site owns the row and the refund, so it closes the row from this report. ya_video_fail is
   // only the fallback that keeps a row from sticking at 'rendering' when the hook is unavailable;
   // it has no refund path, which is why it is not the first choice.
-  const reported = await reportOutcome({job_id: id, outcome: 'failed', stage,
+  // A reason for the row, so it does not close with an empty error. Numbers and stage names only.
+  let reason = '';
+  try { reason = fs.readFileSync('error.txt', 'utf8').trim().slice(0, 200); } catch { /* no reason written */ }
+  const reported = await reportOutcome({job_id: id, outcome: 'failed', stage, error: reason,
     platform: meta ? meta.platform : null, minutes: meta ? meta.minutes : null});
   if (reported) {
     // The site owns the row, the refund and the customer message from here. A direct notice on top
