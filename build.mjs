@@ -2,7 +2,7 @@
 // Speech is paced and retried, and a refusal falls back rather than failing the job: see tts/speak.mjs.
 import fs from 'node:fs'; import path from 'node:path'; import {execFileSync} from 'node:child_process';
 import {validatePlan, estimatePlanSeconds} from './schema.mjs'; import {speakAll, summaryLine} from './tts/speak.mjs';
-const [,,inp,minutes='3']=process.argv; const provider=process.env.TTS_PROVIDER||'edge';
+const [,,inp,minutes='3']=process.argv; const provider=process.env.TTS_PROVIDER||'site';
 const plan=JSON.parse(fs.readFileSync(inp,'utf8'));
 const errs=validatePlan(plan,+minutes); if(errs.length){console.error('INVALID',errs);process.exit(2);}
 fs.mkdirSync('public',{recursive:true});
@@ -20,7 +20,7 @@ if(provider==='none'){
 } else {
   const speech=await speakAll(plan,{
     provider,
-    fallback:process.env.TTS_FALLBACK_PROVIDER||'edge',
+    fallback:process.env.TTS_FALLBACK_PROVIDER||'',
     voice:plan.voice||'eg', gender:plan.gender||'female', style:plan.style||process.env.TTS_STYLE||'',
     outPath:(i)=>`public/s${i}.mp3`,
     log:(line)=>console.log(line),
