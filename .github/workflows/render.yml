@@ -82,6 +82,11 @@ jobs:
           TTS_PROVIDER: ${{ vars.TTS_PROVIDER || 'site' }}
           TTS_FALLBACK_PROVIDER: ${{ vars.TTS_FALLBACK_PROVIDER || '' }}
           SITE_TTS_URL: ${{ vars.SITE_TTS_URL || 'https://sanad-gilt-nine.vercel.app/api/video/tts' }}
+          # The length gate can ask the planner for a longer script when the audio comes out short,
+          # so this step needs the same planner settings the plan step has. Without them the gate
+          # logged "the planner could not be asked again" on a real one-minute run (39c78ab1).
+          PLAN_PROVIDER: ${{ vars.PLAN_PROVIDER || 'site' }}
+          SITE_PLAN_URL: ${{ vars.SITE_PLAN_URL || 'https://sanad-gilt-nine.vercel.app/api/video/plan' }}
           SITE_HOOK_KEY: ${{ secrets.SITE_HOOK_KEY }}
           VIDEO_WORKER_KEY: ${{ secrets.VIDEO_WORKER_KEY }}
           TTS_MAX_ATTEMPTS: ${{ vars.TTS_MAX_ATTEMPTS || '4' }}

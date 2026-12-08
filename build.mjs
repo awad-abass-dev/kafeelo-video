@@ -51,6 +51,11 @@ function replan(){
   return true;
 }
 
+// What the customer receives is the audio plus the 0.6 s pad each scene keeps, so that is the number
+// the gate judges. Measuring only the audio called a 56.1 s video "0.895x of 60 s" on a real run
+// (39c78ab1) when the delivered file was 0.935x, inside the band.
+const projectedSeconds=(audio,nScenes)=>audio+0.6*nScenes;
+
 // Speak, measure the audio that actually exists, and drive it into the band before rendering.
 // Inside 10% renders. Outside that, the script is trimmed (long) or the planner is asked again
 // (short), and the audio is measured again. Outside 20% the job stops: a ten-second clip for a
@@ -76,8 +81,10 @@ for(;;){
       reuse[r.index]={file:r.file,provider:r.provider};
     } else s.speechSec=null;
   }
-  const v=lengthVerdict(spoken,targetSec);
-  console.log(`spoken length: ${spoken.toFixed(1)}s of audio for ${targetSec}s requested (${v.ratio}x, ${v.state})`);
+  const projected=projectedSeconds(spoken,plan.scenes.length);
+  const v=lengthVerdict(projected,targetSec);
+  console.log(`spoken length: ${spoken.toFixed(1)}s of audio for ${targetSec}s requested ` +
+    `(video ${projected.toFixed(1)}s, ${v.ratio}x, ${v.state})`);
   if(v.state==='ok'||adjustments>=LENGTH.maxAdjustments) break;
   adjustments++;
   if(v.deltaSec<0){
@@ -92,7 +99,7 @@ for(;;){
   }
 }
 
-const verdict=lengthVerdict(spoken,targetSec);
+const verdict=lengthVerdict(projectedSeconds(spoken,plan.scenes.length),targetSec);
 if(!verdict.deliverable){
   console.error(`::error::length unreachable: ${spoken.toFixed(1)}s of audio for ${targetSec}s requested (${verdict.ratio}x) after ${adjustments} adjustment(s)`);
   console.error('length: not rendering, and not delivering, a video this far from the length that was paid for');

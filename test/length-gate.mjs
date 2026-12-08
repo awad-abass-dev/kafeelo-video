@@ -88,6 +88,16 @@ check('trimPlan does nothing when the video is not long', () => {
   eq(plan.scenes[0].voice, before, 'text unchanged');
 });
 
+check('the gate judges the video the customer gets, not only the audio', () => {
+  // A real one-minute run measured 53.7 s of audio and delivered 56.1 s of video (row 39c78ab1).
+  // Judged on the audio alone that was 0.895x and "outside the band"; the file was 0.935x.
+  const projected = (audio, scenes) => audio + 0.6 * scenes;
+  eq(Number(projected(53.7, 4).toFixed(1)), 56.1, 'four scenes of 0.6s pad');
+  eq(lengthVerdict(projected(53.7, 4), 60).state, 'ok', 'the delivered 56.1s is inside the band');
+  eq(lengthVerdict(53.7, 60).state, 'adjust', 'the audio alone would have been flagged');
+  eq(lengthVerdict(projected(75, 4), 60).deliverable, false, 'a 77.4s video is still refused');
+});
+
 check('build.mjs refuses to render outside the band and drives the adjustment loop', () => {
   const b = fs.readFileSync(new URL('../build.mjs', import.meta.url), 'utf8');
   ok(/lengthVerdict/.test(b), 'build.mjs does not consult the verdict');
@@ -96,8 +106,16 @@ check('build.mjs refuses to render outside the band and drives the adjustment lo
   ok(/trimPlan/.test(b), 'build.mjs never trims a long script');
   ok(/replan\(\)/.test(b), 'build.mjs never asks the planner for more speech');
   ok(/LENGTH\.maxAdjustments/.test(b), 'the adjustment loop is unbounded');
+  ok(/projectedSeconds/.test(b), 'the gate does not judge the video it is about to deliver');
   // The reject must come before the render, or a refused video is rendered and thrown away.
   ok(b.indexOf('length unreachable') < b.lastIndexOf("fs.writeFileSync('plan.json'"), 'the refusal is after the plan is written');
+});
+
+check('the build step is given the planner it needs to ask for more speech', () => {
+  const y = fs.readFileSync(new URL('../.github/workflows/render.yml', import.meta.url), 'utf8');
+  const step = y.slice(y.indexOf('Voice and frame plan'), y.indexOf('Render 1080p'));
+  ok(/PLAN_PROVIDER/.test(step), 'the build step has no PLAN_PROVIDER, so a short plan cannot be re-asked');
+  ok(/SITE_PLAN_URL/.test(step), 'the build step has no SITE_PLAN_URL, so a short plan cannot be re-asked');
 });
 
 if (fails.length) { console.error('FAIL\n' + fails.join('\n')); process.exit(1); }
