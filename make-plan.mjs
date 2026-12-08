@@ -6,6 +6,13 @@ import {validatePlan, estimatePlanSeconds, speechWarning, layoutWarnings} from '
 
 const req = process.env.REQUEST_TEXT || '';
 const minutes = Number(process.env.MINUTES || 3);
+// The length the customer actually asked for, in seconds. A 10 second request used to be rounded up
+// to a whole minute and charged as one (2026-12-08), so seconds is the number that drives the plan.
+const seconds = Number(process.env.SECONDS || 0) || Math.round(minutes * 60);
+const mins = seconds / 60;
+// 549 characters a spoken minute is what the Egyptian edge voice measures (664 characters ran 72.6
+// seconds on a real render). 700 was 27% too generous, so every one minute video came out ~1:16.
+const CPM = Number(process.env.SPEECH_CPM || 549);
 const voice = process.env.VOICE || 'eg';
 const provider = process.env.PLAN_PROVIDER || 'stub';
 // The bot handle is fixed, not model output: a wrong handle on screen sends customers nowhere.
@@ -21,10 +28,10 @@ if (provider === 'stub' && process.env.ALLOW_STUB !== 'true') {
 // 540 characters a spoken minute is what Egyptian Arabic actually measures on edge-tts; see
 // SPEECH in schema.mjs for the punctuation-aware estimate the plan is then checked against.
 const prompt = fs.readFileSync('prompt.md', 'utf8')
-  .replaceAll('{MINUTES}', String(minutes))
+  .replaceAll('{MINUTES}', String(mins))
   .replaceAll('{TOPIC}', req)
-  .replaceAll('{SCENES}', String(Math.round(minutes * 4)))
-  .replaceAll('{TOTAL_CHARS}', String(Math.round(minutes * 540)));
+  .replaceAll('{SCENES}', String(Math.max(3, Math.round(mins * 4))))
+  .replaceAll('{TOTAL_CHARS}', String(Math.round((seconds * CPM) / 60)));
 
 // The stub is for plumbing, never for a customer video. It still has to respect the row's length:
 // about four scenes per minute, with voice lines long enough to fill them. A fixed four scenes made
@@ -39,7 +46,7 @@ function padTo(text, target) {
 
 function stubPlan() {
   const topic = req.slice(0, 40) || 'موضوع';
-  const count = Math.max(3, Math.min(40, Math.round(minutes * 4)));
+  const count = Math.max(3, Math.min(40, Math.round(mins * 4)));
   const lines = [
     `أهلاً بيك في كافيلو. النهارده هنتكلم عن ${topic}، وهنشوف أهم حاجة تخليك تفهم الموضوع من أوله لآخره.`,
     `خلينا نبدأ بأول نقطة، وهي إن ${topic} مش موضوع معقد زي ما الناس فاكرة. لو مسكت فيه خطوة خطوة هتلاقي كل حاجة واضحة قدامك.`,
@@ -63,9 +70,9 @@ function stubPlan() {
   // Keep the placeholder inside the same spoken-length budget a real plan has to meet, so a smoke
   // row exercises the validator the way a customer row does. Padding is by characters, but the check
   // is punctuation-aware, so the padding is refitted against the estimate rather than assumed.
-  const target = minutes * 60;
+  const target = seconds;
   const originals = scenes.map((s, i) => s.voice || lines[i % lines.length]);
-  let per = Math.round(minutes * 540 / scenes.length);
+  let per = Math.round((seconds * CPM) / 60 / scenes.length);
   for (let pass = 0; pass < 6; pass++) {
     scenes.forEach((s, i) => { s.voice = padTo(originals[i], per); });
     const est = estimatePlanSeconds({scenes});
@@ -89,7 +96,7 @@ async function callSitePlan() {
   const r = await fetch(url, {
     method: 'POST',
     headers: {'Content-Type': 'application/json', 'x-video-hook': key},
-    body: JSON.stringify({job_id: process.env.JOB_ID || '', topic: req, minutes, voice}),
+    body: JSON.stringify({job_id: process.env.JOB_ID || '', topic: req, minutes, seconds, voice}),
     signal: AbortSignal.timeout(60000),
   });
   const text = await r.text();
@@ -169,11 +176,11 @@ plan.voice = plan.voice || voice;
 // Whatever the planner wrote, the outro carries the real handle.
 const outro = [...(Array.isArray(plan.scenes) ? plan.scenes : [])].reverse().find((x) => x && x.type === 'outro');
 if (outro) outro.sub = HANDLE;
-const errs = validatePlan(plan, minutes);
+const errs = validatePlan(plan, mins);
 if (errs.length) { console.error('INVALID plan', errs); process.exit(2); }
 // Length is reported, never fatal: the customer gets the video they paid for and the run log says
 // how far off it is. The measured audio after TTS is the number that counts.
-const warn = speechWarning(plan, minutes);
+const warn = speechWarning(plan, mins);
 if (warn) console.log(`::warning::${warn}`);
 // Text that will not fit at its natural size is shrunk by the layout, so it still ships; the log says
 // which scene so the prompt can be tightened instead of the customer getting a squashed stat.

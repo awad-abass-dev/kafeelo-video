@@ -141,6 +141,7 @@ function metaFor(job) {
     chat: String(job.chat || ''),
     voice: job.voice || 'eg',
     minutes: job.minutes ?? 3,
+    seconds: job.seconds ?? (job.minutes ?? 3) * 60,
   };
 }
 
@@ -189,6 +190,9 @@ async function fetchJob(id) {
   else fs.writeFileSync('topic.txt', String(job.topic || ''));
   fs.writeFileSync('voice.txt', String(job.voice || 'eg'));
   fs.writeFileSync('minutes.txt', String(job.minutes ?? 3));
+  // The row carries the requested length in seconds; the planner needs it or a 10 second request
+  // is planned as a whole minute.
+  fs.writeFileSync('seconds.txt', String(job.seconds ?? (job.minutes ?? 3) * 60));
   console.log(`fetched job ${id}: ${job.platform}, ${job.minutes} min, voice ${job.voice}, ` +
     `plan ${job.scenes ? 'already stored' : 'to be written'}`);
 }

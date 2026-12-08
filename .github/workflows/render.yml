@@ -70,7 +70,7 @@ jobs:
           echo plan > stage.txt
           # The stub may only plan a smoke row; a real customer row needs a real provider.
           [ -f smoke.txt ] && export ALLOW_STUB=true
-          REQUEST_TEXT="$(cat topic.txt)" MINUTES="$(cat minutes.txt)" VOICE="$(cat voice.txt)" \
+          REQUEST_TEXT="$(cat topic.txt)" MINUTES="$(cat minutes.txt)" SECONDS="$(cat seconds.txt 2>/dev/null || echo 180)" VOICE="$(cat voice.txt)" \
             node make-plan.mjs
           node job.mjs scenes "$JOB_ID"
       - name: Voice and frame plan

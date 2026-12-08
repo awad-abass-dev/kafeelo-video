@@ -4,7 +4,7 @@ import {fitFontSize} from './fit.mjs';
 // 2026-12-06 (18 s to 137 s): 11.4 characters per second of speech, plus 1.1 s at every full stop
 // and 0.13 s at every Arabic comma. Predicted against measured came back within 1.4 s on every clip,
 // where the old flat 700 characters per minute was out by 40% on ordinary prose.
-export const SPEECH = {charsPerSecond: 11.4, sentencePause: 1.1, clausePause: 0.13};
+export const SPEECH = {charsPerSecond: 9.15, sentencePause: 1.1, clausePause: 0.13};
 
 export function estimateSpokenSeconds(text) {
   const t = typeof text === 'string' ? text.trim() : '';
