@@ -392,6 +392,9 @@ const MESSAGES = {
   // A refusal about length is its own stage. Without an entry here it was coerced to 'default'
   // (row 2de8fa9a, 2026-12-08) and the row lost the reason it had been closed.
   length: 'معلش، مقدرتش أظبط طول الفيديو على الطول اللي طلبته، ومش هبعتهولك ناقص.',
+  // Text that runs off the frame is a rendering fault, not a speech fault, and the customer should
+  // not receive a clip with a cut-off line.
+  layout: 'معلش، الفيديو طلع فيه نص خارج الإطار، ومش هبعتهولك كده.',
   default: 'معلش، حصلت مشكلة أثناء تجهيز الفيديو.',
 };
 

@@ -5,7 +5,7 @@
 // shipped as a ten-second video. In the other direction a one-minute request shipped 75 s of video
 // from 72.6 s of audio (1.21x). These checks hold the bands, the trim arithmetic, and the wiring in
 // build.mjs that refuses to render outside 20%.
-import {LENGTH, lengthVerdict, charsFor, trimText, trimPlan} from '../length.mjs';
+import {LENGTH, lengthVerdict, charsFor, trimText, trimPlan, projectedFileSeconds} from '../length.mjs';
 import fs from 'node:fs';
 import {spawnSync} from 'node:child_process';
 
@@ -23,6 +23,14 @@ check('the planner can be asked again for more speech without crashing', () => {
     LENGTH_REVISE: '1', MEASURED_SECONDS: '44.6'}});
   ok(r.status === 0, `exit ${r.status}: ${(r.stderr || '').slice(0, 300)}`);
   ok(!/Assignment to constant/.test(r.stderr || ''), 'the revision note threw');
+});
+
+check('the projection matches what the frame plan clamps to', () => {
+  // 10.0s of audio plus 1.8s of padding for a 10s request is a 10.005s file, not an 11.8s one.
+  eq(projectedFileSeconds(10.0, 3, 10), 10, 'short request, clamped');
+  eq(projectedFileSeconds(55.5, 4, 60), 57.9, 'under the target, padding kept');
+  // Speech cannot be trimmed, so a long script is still judged on its own length.
+  eq(Math.round(projectedFileSeconds(70, 4, 60) * 10) / 10, 72.4, 'over the target, still long');
 });
 
 check('a video inside 10% of the request renders as it is', () => {

@@ -108,6 +108,12 @@ jobs:
           path: out.mp4
           retention-days: 7
           if-no-files-found: ignore
+      # Arithmetic said a five-bullet scene was 874px tall; the rendered block was ~1280px and the
+      # heading was clipped off the top of a delivered video (row e28aea86). This reads the pixels.
+      - name: Guard the frames (no text in the safe margin)
+        if: steps.fetch.outputs.skip != 'true'
+        run: |
+          node guard-frames.mjs out.mp4 || { echo layout > stage.txt; exit 1; }
       - name: Deliver to the customer and close the job
         if: steps.fetch.outputs.skip != 'true'
         env:

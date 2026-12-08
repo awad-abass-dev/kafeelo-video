@@ -12,6 +12,20 @@ let pass = 0; const fails = [];
 const check = (name, fn) => { try { fn(); pass++; } catch (e) { fails.push(`${name}: ${e.message}`); } };
 const ok = (cond, msg) => { if (!cond) throw new Error(msg); };
 
+check('any number of bullets is scaled until the block fits the frame', () => {
+  for (const n of [2, 4, 5, 6, 7]) {
+    const items = Array.from({length: n}, (_, i) => 'بند رقم ' + (i + 1) + ' طويل شوية عن العادي');
+    const L = sceneLayout({type: 'bullets', text: 'إحنا بنقدملك تشكيلة واسعة', items}, {headMax: 180});
+    ok(L.height <= 960, `${n} bullets: block ${Math.round(L.height)}px`);
+    ok(L.item >= 26, `${n} bullets: item ${L.item}px below the floor`);
+  }
+  // The case that shipped clipped: five bullets plus a heading, ~1280px of text in a 1080px frame.
+  const six = sceneLayout({type: 'bullets', text: 'إحنا بنقدملك تشكيلة واسعة',
+    items: ['صالونات فخمة', 'غرف نوم عصرية', 'مكتبة منزلية', 'كراسي مطبخ مريحة', 'تصميم حسب الطلب', 'ستائر']}, {headMax: 180});
+  ok(six.height <= 960, `six bullets: block ${Math.round(six.height)}px`);
+});
+
+
 // The line that was clipped in the delivered video.
 const CLIPPED = 'النيل مصدر الطاقة والاقتصاد';
 

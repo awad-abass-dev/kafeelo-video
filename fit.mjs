@@ -71,6 +71,13 @@ export function sceneLayout(s, {headMax = 180, budget = 960} = {}) {
       if (total <= room) { item = size; break; }
     }
   }
-  const itemsBlock = items.reduce((acc, it) => acc + lineCount(('\u2022 ' + clean(it)).length, item, 1520) * item * LINE_HEIGHT + 52, 0);
-  return {head, sub: subSize, item, height: headBlock + subBlock + itemsBlock};
+  // Whatever the count, the block has to fit. A five-bullet scene with a heading rendered ~1280px
+  // tall against a 1080px frame and shipped clipped (row e28aea86, 2026-12-08), so the sizes step
+  // down until the measured block is inside the budget instead of trusting the first guess.
+  const heightOf = (h, it) => h * LINE_HEIGHT * lineCount(text.length, h) + subBlock +
+    items.reduce((acc, x) => acc + lineCount(('\u2022 ' + clean(x)).length, it, 1520) * it * LINE_HEIGHT + 52, 0);
+  let block = heightOf(head, item);
+  for (let it = item; block > budget && it > 26; ) { it -= 2; item = it; block = heightOf(head, item); }
+  for (let h = head; block > budget && h > 40; ) { h -= 2; head = h; block = heightOf(head, item); }
+  return {head, sub: subSize, item, height: block};
 }

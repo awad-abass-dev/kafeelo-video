@@ -16,6 +16,18 @@ const EPS = 1e-9;
 // state: ok (inside 10%, render it), adjust (outside 10%, trim or extend and measure again),
 // unknown (no audio, nothing to judge). `deliverable` is the hard 20% rule: a video outside it is
 // never delivered, whatever the adjustments managed to do.
+// What the delivered file will measure, not what the audio plus padding adds up to.
+//
+// The frame plan clamps the total to the requested length by trimming padding (and, if it has to,
+// the tail of the last scene), so a ten second request with 10.0s of audio and 1.8s of padding is a
+// 10.005s file, not the 11.8s the gate used to judge (row 5877cb19, 2026-12-08). Padding can be
+// trimmed; speech cannot, so an over-long audio is still judged on its own length.
+export function projectedFileSeconds(audioSec, nScenes, targetSec, pad = 0.6) {
+  const padded = audioSec + pad * nScenes;
+  if (!targetSec) return padded;
+  return audioSec > targetSec ? padded : Math.min(padded, targetSec);
+}
+
 export function lengthVerdict(measuredSec, targetSec) {
   const target = Number(targetSec) || 0;
   const measured = Number(measuredSec) || 0;

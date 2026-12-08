@@ -3,7 +3,8 @@
 // The spoken length is gated here, not warned about: see length.mjs and the loop below.
 import fs from 'node:fs'; import path from 'node:path'; import {execFileSync} from 'node:child_process';
 import {validatePlan, estimatePlanSeconds} from './schema.mjs'; import {speakAll, summaryLine} from './tts/speak.mjs';
-import {LENGTH, lengthVerdict, trimPlan} from './length.mjs';
+import {LENGTH, lengthVerdict, trimPlan, projectedFileSeconds} from './length.mjs';
+import {sceneLayout, FRAME} from './fit.mjs';
 const [,,inp,minutes='3']=process.argv; const provider=process.env.TTS_PROVIDER||'site';
 const plan=JSON.parse(fs.readFileSync(inp,'utf8'));
 const errs=validatePlan(plan,+minutes); if(errs.length){console.error('INVALID',errs);process.exit(2);}
@@ -61,7 +62,8 @@ function replan(){
 // What the customer receives is the audio plus the 0.6 s pad each scene keeps, so that is the number
 // the gate judges. Measuring only the audio called a 56.1 s video "0.895x of 60 s" on a real run
 // (39c78ab1) when the delivered file was 0.935x, inside the band.
-const projectedSeconds=(audio,nScenes)=>audio+0.6*nScenes;
+// Judged on the file the frame plan will actually produce, clamp included (length.mjs).
+const projectedSeconds=(audio,nScenes)=>projectedFileSeconds(audio,nScenes,targetSec);
 
 // Speak, measure the audio that actually exists, and drive it into the band before rendering.
 // Inside 10% renders. Outside that, the script is trimmed (long) or the planner is asked again
@@ -121,6 +123,21 @@ if(!verdict.deliverable){
 }
 if(verdict.state!=='ok'){
   console.log(`::warning::length is ${verdict.ratio}x the requested ${targetSec}s: outside the 10% band, inside the 20% delivery limit`);
+}
+
+// The layout is measured before anything is rendered: a scene whose text block cannot fit the frame
+// is refused here, with a stage of its own, instead of rendering a clipped frame the guard has to
+// catch. Five bullets plus a heading was ~1280px of text in a 1080px frame on 2026-12-08.
+{
+  const over=[];
+  plan.scenes.forEach((s,i)=>{ const L=sceneLayout(s,{headMax:s.type==='stat'?300:s.type==='title'?210:180});
+    if(L.height>FRAME.safeHeight+200) over.push(`scene ${i}: text block ${Math.round(L.height)}px`); });
+  if(over.length){
+    console.error('::error::layout does not fit: '+over.join('; '));
+    try{ fs.writeFileSync('stage.txt','layout'); }catch(e){}
+    try{ fs.writeFileSync('error.txt',('layout does not fit: '+over.join('; ')).slice(0,180)); }catch(e){}
+    process.exit(7);
+  }
 }
 
 // Frames come from the audio that survived the gate.

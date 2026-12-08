@@ -22,7 +22,11 @@ const Scene=({s})=>{
   <div style={{opacity:op,transform:`scale(${0.8+0.2*pop})`,textAlign:'center',width:FRAME.safeWidth,maxWidth:'92%'}}>
    <div style={{fontSize:head,fontWeight:800,lineHeight:1.15,overflowWrap:'break-word'}}>{iso(s.text)}</div>
    {s.sub&&<div style={{fontSize:subSize,marginTop:36,color:'#93c5fd',lineHeight:1.2}}>{iso(s.sub)}</div>}
-   {items.map((it,i)=>{const o=interpolate(f,[20+i*20,35+i*20],[0,1],{extrapolateLeft:'clamp',extrapolateRight:'clamp'});return <div key={i} style={{fontSize:item,margin:'26px 0',opacity:o,transform:`translateX(${(1-o)*80}px)`}}>• {iso(it)}</div>})}
+   {/* lineHeight is set here on purpose: fit.mjs sizes the list at LINE_HEIGHT (1.15) per item, and
+       without it the browser used the font's own line box (about 1.8em for Noto Sans Arabic), so a
+       five-bullet scene rendered ~37% taller than the arithmetic and the heading was clipped off the
+       top of a delivered one-minute video (row e28aea86, 20s, 2026-12-08). */}
+   {items.map((it,i)=>{const o=interpolate(f,[20+i*20,35+i*20],[0,1],{extrapolateLeft:'clamp',extrapolateRight:'clamp'});return <div key={i} style={{fontSize:item,lineHeight:1.15,margin:'26px 0',opacity:o,transform:`translateX(${(1-o)*80}px)`}}>• {iso(it)}</div>})}
   </div>
  </AbsoluteFill>;
 };
