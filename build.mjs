@@ -57,7 +57,10 @@ if(provider==='none'){
         const s=plan.scenes[i]; const cut=Math.min(left,s.frames-6);
         if(cut>0){s.frames-=cut;left-=cut;}
       }
+      // القص بيسيب الملف أقصر شوية (9.77 لطلب 10) لأن آخر مشهد ليه حد أدنى. الفرق بيضاف
+      // لآخر مشهد عشان المدة تطلع مساوية للمطلوب بالظبط من الناحيتين.
       total=plan.scenes.reduce((a,s)=>a+s.frames,0);
+      if(total<wantFrames){const last=plan.scenes[plan.scenes.length-1];last.frames+=wantFrames-total;total=wantFrames;}
       console.log(`length fitted: ${(total/30).toFixed(2)}s for ${targetSec}s requested`);
     }
   }
