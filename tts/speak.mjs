@@ -91,6 +91,9 @@ export async function speakAll(plan, opts = {}) {
   const now = opts.now || (() => Date.now());
   const random = opts.random || Math.random;
   const outPath = opts.outPath || ((i) => `public/s${i}.mp3`);
+  // Scenes whose line did not change keep the audio already measured for them, so a length
+  // adjustment only pays for the scenes it actually rewrote (site TTS is quota-limited).
+  const reuse = opts.reuse || null;
   const voice = opts.voice ?? plan.voice ?? 'eg';
   const gender = opts.gender ?? plan.gender ?? 'female';
   const style = opts.style ?? '';
@@ -104,6 +107,13 @@ export async function speakAll(plan, opts = {}) {
   let lastCallAt = null;
 
   for (let i = 0; i < scenes.length; i++) {
+    const kept = reuse && reuse[i];
+    if (kept && kept.file) {
+      results.push({index: i, provider: kept.provider || provider, attempts: 0, waitedMs: 0,
+        fellBack: false, file: kept.file, reused: true});
+      log(`scene ${i + 1}/${scenes.length}: kept ${kept.provider || provider} audio from the first pass`);
+      continue;
+    }
     const text = scenes[i].voice;
     const file = outPath(i);
     const started = now();

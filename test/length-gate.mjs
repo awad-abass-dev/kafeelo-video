@@ -1,0 +1,104 @@
+// The length the customer asked for is the length he gets.
+//
+// A warning that fires and then delivers is not a guard. On 2026-12-08 a one-minute request was
+// planned at 97 characters, spoke 9.4 s, logged "spoken length is 0.16x the requested 1 min", and
+// shipped as a ten-second video. In the other direction a one-minute request shipped 75 s of video
+// from 72.6 s of audio (1.21x). These checks hold the bands, the trim arithmetic, and the wiring in
+// build.mjs that refuses to render outside 20%.
+import {LENGTH, lengthVerdict, charsFor, trimText, trimPlan} from '../length.mjs';
+import fs from 'node:fs';
+
+let pass = 0; const fails = [];
+const check = (name, fn) => { try { fn(); pass++; } catch (e) { fails.push(`${name}: ${e.message}`); } };
+const eq = (a, b, what) => { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${what}: got ${JSON.stringify(a)} want ${JSON.stringify(b)}`); };
+const ok = (c, m) => { if (!c) throw new Error(m); };
+
+check('a video inside 10% of the request renders as it is', () => {
+  for (const [m, t] of [[60, 60], [66, 60], [54, 60], [10.4, 10]]) {
+    eq(lengthVerdict(m, t).state, 'ok', `${m}s for ${t}s`);
+  }
+});
+
+check('outside 10% is adjusted, in both directions, and is still deliverable up to 20%', () => {
+  for (const [m, t, ratio] of [[67, 60, 1.12], [71, 60, 1.18], [52, 60, 0.87], [49, 60, 0.82]]) {
+    const v = lengthVerdict(m, t);
+    eq(v.state, 'adjust', `${m}s for ${t}s`);
+    ok(v.deliverable, `${ratio}x should still be deliverable`);
+  }
+});
+
+check('outside 20% is never delivered, in both directions', () => {
+  for (const [m, t] of [[73, 60], [47, 60], [9.4, 60], [75, 60]]) {
+    const v = lengthVerdict(m, t);
+    eq(v.state, 'adjust', `${m}s for ${t}s needs work`);
+    ok(!v.deliverable, `${m}s for ${t}s must not be deliverable`);
+  }
+});
+
+check('no audio or no target is unknown, never ok', () => {
+  eq(lengthVerdict(0, 60).state, 'unknown', 'nothing spoken');
+  eq(lengthVerdict(30, 0).state, 'unknown', 'no target');
+});
+
+check('the verdict carries the numbers the log quotes', () => {
+  const v = lengthVerdict(72.6, 60);
+  eq(v.ratio, 1.21, 'ratio');
+  eq(v.deltaSec, -12.6, 'seconds to give back');
+});
+
+check('trimText cuts at a word boundary and keeps a full stop', () => {
+  const text = 'النيل مصدر الطاقة والاقتصاد في مصر منذ آلاف السنين.';
+  const cut = trimText(text, 30);
+  ok(cut.length <= 31, `cut is ${cut.length} chars: ${cut}`);
+  ok(cut.endsWith('.'), 'no full stop on the trimmed line');
+  ok(text.startsWith(cut.slice(0, -1)), 'the trimmed line is not a prefix of the original');
+  ok(!/\s$/.test(cut.slice(0, -1)), 'the trimmed line ends in a space');
+  eq(trimText('قصير.', 100), 'قصير.', 'a line that already fits is untouched');
+  eq(trimText('', 10), '', 'empty stays empty');
+});
+
+check('trimText never returns a fragment too short to speak', () => {
+  const text = 'كلمة واحدة طويلة جدا جدا جدا هنا';
+  ok(trimText(text, 2).length >= LENGTH.minSceneChars, 'a 2 character target must not leave a stub');
+});
+
+check('charsFor turns seconds into a character budget at the measured rate', () => {
+  eq(charsFor(60, 9.15), 549, 'one minute at the measured rate');
+  eq(charsFor(10, 9.15), 92, 'ten seconds');
+  eq(charsFor(0, 9.15), 0, 'nothing asked');
+});
+
+check('trimPlan scales a long plan toward the target and reports what changed', () => {
+  const plan = {scenes: [
+    {type: 'title', text: 'النيل', voice: 'أ'.repeat(200)},
+    {type: 'stat', text: '٦٠٪', voice: 'ب'.repeat(200)},
+    {type: 'outro', text: 'كافيلو', voice: 'ج'.repeat(20)},
+  ]};
+  const {changed} = trimPlan(plan, {targetSec: 60, measuredSec: 72.6});
+  eq(changed, [0, 1], 'the two long lines were trimmed, the short one was not');
+  ok(plan.scenes[0].voice.length < 200 && plan.scenes[0].voice.length > 100, `first line now ${plan.scenes[0].voice.length}`);
+  eq(plan.scenes[2].voice, 'ج'.repeat(20), 'the short line is untouched');
+});
+
+check('trimPlan does nothing when the video is not long', () => {
+  const plan = {scenes: [{type: 'title', text: 't', voice: 'أ'.repeat(200)}]};
+  const before = plan.scenes[0].voice;
+  const {changed} = trimPlan(plan, {targetSec: 60, measuredSec: 55});
+  eq(changed, [], 'nothing to trim');
+  eq(plan.scenes[0].voice, before, 'text unchanged');
+});
+
+check('build.mjs refuses to render outside the band and drives the adjustment loop', () => {
+  const b = fs.readFileSync(new URL('../build.mjs', import.meta.url), 'utf8');
+  ok(/lengthVerdict/.test(b), 'build.mjs does not consult the verdict');
+  ok(/process\.exit\(5\)/.test(b), 'build.mjs does not stop on a rejected length');
+  ok(/::error::length unreachable/.test(b), 'the refusal is not greppable in the run log');
+  ok(/trimPlan/.test(b), 'build.mjs never trims a long script');
+  ok(/replan\(\)/.test(b), 'build.mjs never asks the planner for more speech');
+  ok(/LENGTH\.maxAdjustments/.test(b), 'the adjustment loop is unbounded');
+  // The reject must come before the render, or a refused video is rendered and thrown away.
+  ok(b.indexOf('length unreachable') < b.lastIndexOf("fs.writeFileSync('plan.json'"), 'the refusal is after the plan is written');
+});
+
+if (fails.length) { console.error('FAIL\n' + fails.join('\n')); process.exit(1); }
+console.log(`length-gate: ${pass} checks passed`);

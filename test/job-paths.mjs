@@ -47,7 +47,7 @@ const server = http.createServer(async (req, res) => {
     // "in_progress" from the site looks like when it clears on its own.
     if (state.deliverStatus && state.deliverStatus !== 200) {
       if (!state.deliverFailFirst || state.delivers.length <= state.deliverFailFirst) {
-        return json({ok: false, error: 'in_progress'}, state.deliverStatus);
+        return json({ok: false, error: state.deliverError || 'in_progress'}, state.deliverStatus);
       }
     }
     return json({ok: true, message_id: 'site-777'});
@@ -421,6 +421,27 @@ try {
   assert.ok(/deliver endpoint 409/.test(r.output), r.output);
   passed++;
 
+  // 17c. A 422 no_account is the site's account lookup lagging behind a finished render: it is
+  //      retried, and a second call that succeeds delivers the video. Four runs died on it in a row
+  //      on 2026-12-08 between 10:00 and 10:10 UTC, and the next job delivered fine.
+  d = setup({deliverStatus: 422, deliverError: 'no_account', deliverFailFirst: 1});
+  await run(d, 'fetch');
+  r = await run(d, 'deliver', {SITE_DELIVER_URL: base + '/deliver'});
+  assert.equal(r.code, 0, r.output);
+  assert.equal(state.delivers.length, 2, 'the 422 no_account was retried and the retry delivered');
+  assert.equal(state.done.p_message_id, 'site-777');
+  passed++;
+
+  // 17d. When the account never appears, it is still fatal after the whole budget, not silently
+  //      swallowed.
+  d = setup({deliverStatus: 422, deliverError: 'no_account'});
+  await run(d, 'fetch');
+  r = await run(d, 'deliver', {SITE_DELIVER_URL: base + '/deliver'});
+  assert.equal(r.code, 1, r.output);
+  assert.equal(state.delivers.length, 3, 'three attempts, then it fails');
+  assert.ok(/deliver endpoint 422/.test(r.output), r.output);
+  passed++;
+
   // 18. A 4xx is not retried: it will fail the same way again.
   d = setup({deliverStatus: 403});
   await run(d, 'fetch');
@@ -438,7 +459,7 @@ try {
   assert.equal(state.delivers.length, 0);
   passed++;
 
-  console.log(`PASS ${passed} groups: fetch, telegram deliver, post-delivery suppression, topic without a plan, plan stored, whatsapp deliver, rejected send, stage messages, refused chat, duplicate dispatch no-op, stuck row recovers, allowed chat, named missing secret, preflight, channel-specific secrets, telegram job with no token while the site delivers, preflight says so, workflow passes the deliver url, site hook delivered, site hook failed, hook down, hook off, site owns the failure notice, hook-down fallback, site delivery on telegram, site delivery on whatsapp, deliver 409 clears on retry, deliver retry on 5xx, deliver retry on 409, deliver 4xx, missing run reference`);
+  console.log(`PASS ${passed} groups: fetch, telegram deliver, post-delivery suppression, topic without a plan, plan stored, whatsapp deliver, rejected send, stage messages, refused chat, duplicate dispatch no-op, stuck row recovers, allowed chat, named missing secret, preflight, channel-specific secrets, telegram job with no token while the site delivers, preflight says so, workflow passes the deliver url, site hook delivered, site hook failed, hook down, hook off, site owns the failure notice, hook-down fallback, site delivery on telegram, site delivery on whatsapp, deliver 409 clears on retry, deliver retry on 5xx, deliver retry on 409, deliver 4xx, no_account retried then delivered, no_account fatal after the budget, missing run reference`);
 } finally {
   server.close();
   for (const dir of dirs) rmSync(dir, {recursive: true, force: true});

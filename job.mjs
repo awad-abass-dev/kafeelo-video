@@ -260,6 +260,11 @@ const DELIVER_WAITS = (process.env.SITE_DELIVER_RETRY_MS || '0,5000,15000')
   .split(',').map((n) => Number(n)).filter((n) => Number.isFinite(n) && n >= 0);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const retryableStatus = (s) => s === 408 || s === 409 || s === 429 || s >= 500;
+// A 422 no_account is the site saying it cannot find the row's account yet. On 2026-12-08 four
+// finished renders in a row died on it between 10:00 and 10:10 UTC, and the next job on the same
+// commit delivered fine, so it is transient on the site's side and a finished video must not be
+// thrown away over it. Same backoff as a 409, and the refusal is still fatal after the last try.
+const noAccount = (status, text) => status === 422 && /"error"\s*:\s*"no_account"/.test(String(text || ''));
 
 // The site downloads the asset and sends it on the row's own chat. The site keys the call on job_id,
 // so a repeat is safe there; anything that is not a waitable status is a real refusal and stops.
@@ -290,7 +295,7 @@ async function sendViaSite(meta, bytes) {
         return (j && (j.message_id || j.id)) || 'site-delivered';
       }
       lastErr = new Error(`deliver endpoint ${r.status}: ${text.slice(0, 200)}`);
-      if (!retryableStatus(r.status)) break;
+      if (!retryableStatus(r.status) && !noAccount(r.status, text)) break;
       if (attempt < DELIVER_WAITS.length - 1) console.log(`${lastErr.message}; retrying in ${DELIVER_WAITS[attempt + 1]}ms`);
     } catch (e) {
       lastErr = e;
