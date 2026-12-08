@@ -28,8 +28,29 @@ if(provider==='none'){
   let spoken=0;
   for(const r of speech.scenes){
     const s=plan.scenes[r.index];
-    if(r.file){s.audio=path.basename(r.file);const sec=spokenSeconds(r.file);spoken+=sec;s.frames=Math.round((sec+0.6)*30);}
+    if(r.file){s.audio=path.basename(r.file);const sec=spokenSeconds(r.file);spoken+=sec;s.speechSec=sec;s.frames=Math.round((sec+0.6)*30);}
     else s.frames=silentFrames(s);
+  }
+  // المدة المطلوبة هي الحكم: كل مشهد كان بياخد 0.6 ثانية padding، فطلب 10 ثواني بـ5 مشاهد
+  // طلع 15.03 ثانية (اختبار حقيقي 2026-12-08، ffprobe). بنقص الـpadding الأول، والباقي
+  // بناخده من آخر المشاهد (كروت ثابتة) من غير ما نقص كلام في نص المشهد.
+  {
+    const targetSec=Number(process.env.SECONDS||0)||Number(minutes)*60;
+    const wantFrames=Math.round(targetSec*30);
+    let total=plan.scenes.reduce((a,s)=>a+s.frames,0);
+    if(total>wantFrames){
+      for(const s of plan.scenes){ if(s.audio) s.frames=Math.max(15,s.frames-14); }
+      total=plan.scenes.reduce((a,s)=>a+s.frames,0);
+      let over=total-wantFrames;
+      for(let i=plan.scenes.length-1;i>=0&&over>0;i--){
+        const s=plan.scenes[i];
+        const keep=Math.max(15,Math.round((s.speechSec||1)*0.5*30));
+        const cut=Math.min(over,s.frames-keep);
+        if(cut>0){s.frames-=cut;over-=cut;}
+      }
+      total=plan.scenes.reduce((a,s)=>a+s.frames,0);
+      console.log(`length fitted: ${(total/30).toFixed(2)}s for ${targetSec}s requested`);
+    }
   }
   // Characters per minute is not one number: the same 809 characters came out as 79 s of long
   // sentences and 137 s of short ones on edge-tts, because every full stop is a pause. So the
