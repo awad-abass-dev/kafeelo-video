@@ -35,7 +35,10 @@ if(provider==='none'){
   // طلع 15.03 ثانية (اختبار حقيقي 2026-12-08، ffprobe). بنقص الـpadding الأول، والباقي
   // بناخده من آخر المشاهد (كروت ثابتة) من غير ما نقص كلام في نص المشهد.
   {
-    const targetSec=Number(process.env.SECONDS||0)||Number(minutes)*60;
+    // SECONDS مش مضمون إنه بيوصل للخطوة دي: رن حقيقي طلب 10 ثواني وطلع 14.03 لأن build.mjs
+    // قري minutes=1 ومشافش seconds.txt. فبنقرا الملف بنفسه بدل ما نفترض متغير بيئة.
+    const secTxt=Number((fs.existsSync('seconds.txt')?fs.readFileSync('seconds.txt','utf8'):'').trim())||0;
+    const targetSec=Number(process.env.SECONDS||0)||secTxt||Number(minutes)*60;
     const wantFrames=Math.round(targetSec*30);
     let total=plan.scenes.reduce((a,s)=>a+s.frames,0);
     if(total>wantFrames){
