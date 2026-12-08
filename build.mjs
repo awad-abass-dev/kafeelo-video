@@ -44,9 +44,15 @@ if(provider==='none'){
       let over=total-wantFrames;
       for(let i=plan.scenes.length-1;i>=0&&over>0;i--){
         const s=plan.scenes[i];
-        const keep=Math.max(15,Math.round((s.speechSec||1)*0.5*30));
+        const keep=Math.max(6,Math.round((s.speechSec||1)*0.5*30));
         const cut=Math.min(over,s.frames-keep);
         if(cut>0){s.frames-=cut;over-=cut;}
+      }
+      // الضمانة الأخيرة: الملف المسلَّم لازم يساوي المدة المطلوبة، مش يقرب منها.
+      let left=plan.scenes.reduce((a,s)=>a+s.frames,0)-wantFrames;
+      for(let i=plan.scenes.length-1;i>=0&&left>0;i--){
+        const s=plan.scenes[i]; const cut=Math.min(left,s.frames-6);
+        if(cut>0){s.frames-=cut;left-=cut;}
       }
       total=plan.scenes.reduce((a,s)=>a+s.frames,0);
       console.log(`length fitted: ${(total/30).toFixed(2)}s for ${targetSec}s requested`);
