@@ -71,6 +71,9 @@ const projectedSeconds=(audio,nScenes)=>projectedFileSeconds(audio,nScenes,targe
 // one-minute request is not a video, it is a refund with extra steps.
 const reuse={};
 let speech=null, adjustments=0;
+// A voice that will not speak after its retries is an honest failure, not a reason to swap speakers:
+// speak.mjs throws rather than mixing voices, so the reason is written where the row can carry it.
+try {
 for(;;){
   speech=await speakAll(plan,{
     provider,
@@ -106,6 +109,13 @@ for(;;){
     for(const k of Object.keys(reuse)) delete reuse[k];
     console.log(`length: asked the planner for more speech (adjustment ${adjustments}), measuring again`);
   }
+}
+
+} catch(e){
+  console.error('::error::speech stopped: '+e.message);
+  try{ fs.writeFileSync('stage.txt','tts'); }catch{}
+  try{ fs.writeFileSync('error.txt',String(e.message).slice(0,180)); }catch{}
+  process.exit(4);
 }
 
 const verdict=lengthVerdict(projectedSeconds(spoken,plan.scenes.length),targetSec);

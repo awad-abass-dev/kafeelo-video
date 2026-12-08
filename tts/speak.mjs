@@ -1,13 +1,19 @@
 // Speech that survives a free-tier quota: the site's TTS route refuses a burst with tts_429, and a
-// paid job must still come back with audio. So calls are paced, a refusal is retried with backoff,
-// and once the endpoint has refused for good the rest of the video is spoken by the free fallback
-// (edge-tts) rather than failing the customer's job. Every scene records which provider spoke it.
+// paid job must still come back with audio. So calls are paced and a refusal is waited out, with more
+// patience for a quota than for a plain server fault.
+//
+// One voice per video. The fallback (edge-tts) is only used when nothing has been spoken yet, so the
+// whole clip moves to it together; once the site voice is in the file, a scene that will not speak
+// fails the job instead of swapping the speaker mid-clip. A delivered one-minute video had its last
+// scene spoken by edge after the site rate limited (row e28aea86, 2026-12-08), which is worse for the
+// customer than an honest failure and a refund.
 import {synth as defaultSynth} from './index.mjs';
 
 const sleepDefault = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export const DEFAULTS = {
   maxAttempts: 4,        // one try plus three retries on the endpoint
+  quotaAttempts: 6,      // a rate limit is waited out longer: one try plus five, up to ~2.5 minutes
   baseMs: 10000,         // first wait; doubles each retry
   capMs: 60000,
   jitter: 0.25,
@@ -25,6 +31,7 @@ const num = (v, d) => {
 export function settings(env = process.env) {
   return {
     maxAttempts: Math.max(1, Math.round(num(env.TTS_MAX_ATTEMPTS, DEFAULTS.maxAttempts))),
+    quotaAttempts: Math.max(1, Math.round(num(env.TTS_QUOTA_ATTEMPTS, DEFAULTS.quotaAttempts))),
     baseMs: num(env.TTS_BACKOFF_MS, DEFAULTS.baseMs),
     capMs: num(env.TTS_BACKOFF_MAX_MS, DEFAULTS.capMs),
     jitter: DEFAULTS.jitter,
@@ -36,6 +43,13 @@ export function settings(env = process.env) {
 
 // A refusal worth waiting out: a quota or a server fault. A 400 is a bad request and will fail the
 // same way again, so it falls back immediately instead of burning the run's minutes.
+// A quota refusal, which is worth waiting out longer than a server fault: the endpoint will usually
+// take the same voice again after a pause.
+export function isQuota(e) {
+  if (!e) return false;
+  return Number(e.status || 0) === 429 || String(e.code || '') === 'tts_429';
+}
+
 export function isRetryable(e) {
   if (!e) return false;
   if (e.retryable === true) return true;
@@ -103,7 +117,8 @@ export async function speakAll(plan, opts = {}) {
   const paceMs = (cfg.paceProviders || DEFAULTS.paceProviders).includes(provider) ? cfg.minIntervalMs : 0;
 
   const results = [];
-  let degraded = false;     // the endpoint refused for good: stop paying its wait on every scene
+  let degraded = false;     // the primary refused before anything was spoken: the whole video moves
+  let degradedBy = null;
   let lastCallAt = null;
 
   for (let i = 0; i < scenes.length; i++) {
@@ -119,38 +134,44 @@ export async function speakAll(plan, opts = {}) {
     const started = now();
     const row = {index: i, provider: null, attempts: 0, waitedMs: 0, fellBack: false, file: null};
     let lastErr = null;
+    const useNow = degraded ? fallback : provider;
+    // A quota gets more patience than a server fault, and the budget is re-read after each refusal.
+    const budget = () => (isQuota(lastErr) ? cfg.quotaAttempts : cfg.maxAttempts);
 
-    if (!degraded) {
-      for (let attempt = 1; attempt <= cfg.maxAttempts; attempt++) {
-        if (lastCallAt !== null && paceMs > 0) {
-          const wait = paceMs - (now() - lastCallAt);
-          if (wait > 0) { row.waitedMs += wait; await sleep(wait); }
-        }
-        lastCallAt = now();
-        row.attempts = attempt;
-        try {
-          row.file = await synthFn(provider, text, file, {voice, gender, style});
-          row.provider = provider;
-          lastErr = null;
-          break;
-        } catch (e) {
-          lastErr = e;
-          if (!isRetryable(e) || attempt === cfg.maxAttempts) break;
-          const wait = retryWait(e, attempt, cfg, random);
-          row.waitedMs += wait;
-          log(`scene ${i + 1}: ${provider} ${describe(e)}, retry ${attempt}/${cfg.maxAttempts - 1} in ${(wait / 1000).toFixed(1)}s`);
-          await sleep(wait);
-        }
+    for (let attempt = 1; attempt <= budget(); attempt++) {
+      if (lastCallAt !== null && paceMs > 0 && useNow === provider) {
+        const wait = paceMs - (now() - lastCallAt);
+        if (wait > 0) { row.waitedMs += wait; await sleep(wait); }
       }
-      if (lastErr) {
-        degraded = true;
-        log(`scene ${i + 1}: ${provider} gave up (${describe(lastErr)}); ` +
-          `${useFallback ? `falling back to ${fallback}` : 'no fallback available'} for this and the remaining scenes`);
+      lastCallAt = now();
+      row.attempts = attempt;
+      try {
+        row.file = await synthFn(useNow, text, file, {voice, gender, style});
+        row.provider = useNow;
+        row.fellBack = degraded;
+        if (degraded) row.reason = describe(degradedBy);
+        lastErr = null;
+        break;
+      } catch (e) {
+        lastErr = e;
+        if (!isRetryable(e) || attempt >= budget()) break;
+        const wait = retryWait(e, attempt, cfg, random);
+        row.waitedMs += wait;
+        log(`scene ${i + 1}: ${useNow} ${describe(e)}, retry ${attempt}/${budget() - 1} in ${(wait / 1000).toFixed(1)}s`);
+        await sleep(wait);
       }
     }
 
-    if (!row.provider) {
-      if (!useFallback) throw new Error(`speech failed: ${describe(lastErr)}`);
+    if (!row.file) {
+      const spokenAlready = results.some((r) => r.file && r.provider === provider);
+      if (degraded || spokenAlready || !useFallback) {
+        throw new Error(`speech failed on ${useNow} after ${row.attempts} attempt(s): ${describe(lastErr)}` +
+          (degraded || spokenAlready ? '; a fallback now would change the voice mid-video' : ''));
+      }
+      // Nothing has been spoken yet, so the whole video can move to the fallback and keep one voice.
+      log(`scene ${i + 1}: ${provider} gave up (${describe(lastErr)}); the whole video moves to ${fallback} so it keeps one voice`);
+      degraded = true;
+      degradedBy = lastErr;
       for (let attempt = 1; attempt <= cfg.fallbackAttempts; attempt++) {
         row.attempts += 1;
         try {

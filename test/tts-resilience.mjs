@@ -37,7 +37,7 @@ function fake(script, log) {
   };
 }
 
-const settingsFast = {maxAttempts: 4, baseMs: 10000, capMs: 60000, jitter: 0, minIntervalMs: 6000, fallbackAttempts: 2};
+const settingsFast = {maxAttempts: 4, quotaAttempts: 6, baseMs: 10000, capMs: 60000, jitter: 0, minIntervalMs: 6000, fallbackAttempts: 2};
 
 await check('the defaults pace calls and give the endpoint four tries', () => {
   const s = settings({});
@@ -88,11 +88,11 @@ await check('a 429 is waited out and the scene still comes back on the site', as
   eq(r.counts, {site: 1}, 'site recovered');
   eq(r.scenes[0].attempts, 2, 'two calls');
   eq(c.sleeps.includes(10000), true, `waited the base backoff, sleeps=${JSON.stringify(c.sleeps)}`);
-  eq(log.some((l) => /retry 1\/3 in 10\.0s/.test(l)), true, 'the retry is logged');
+  eq(log.some((l) => /retry 1\/5 in 10\.0s/.test(l)), true, 'the retry is logged, with the quota budget');
   eq(log.some((l) => /سطر/.test(l)), false, 'no scene text in the log');
 });
 
-await check('a refusal that will not clear falls back for this scene and every later one', async () => {
+await check('a refusal that will not clear before anything is spoken moves the whole video to one voice', async () => {
   const c = clock(); const f = fake({site: [[429, 'tts_429']], edge: ['ok']});
   const log = [];
   const r = await speakAll(plan(4), {provider: 'site', fallback: 'edge', synthFn: f.fn,
@@ -100,11 +100,25 @@ await check('a refusal that will not clear falls back for this scene and every l
   eq(r.counts, {edge: 4}, 'every scene spoken by the fallback');
   eq(r.fellBack, 4, 'counted');
   eq(r.fallbackRate, 1, 'rate');
-  eq(f.calls.filter((x) => x.provider === 'site').length, 4, 'the endpoint was tried exactly four times, then left alone');
-  eq(r.scenes[0].attempts, 5, 'four site tries plus one edge call');
+  eq(f.calls.filter((x) => x.provider === 'site').length, 6, 'a quota is waited out six times, then left alone');
+  eq(r.scenes[0].attempts, 7, 'six site tries plus one edge call');
   eq(r.scenes[1].attempts, 1, 'later scenes go straight to the fallback');
   eq(r.degradedAt, 0, 'degraded from the first scene');
   eq(log.filter((l) => /gave up/.test(l)).length, 1, 'said once');
+});
+
+await check('a scene that fails after the voice is in the file fails the job, and never changes the voice mid-video', async () => {
+  const c = clock();
+  // Scene 1 speaks on the site voice; every call after it is rate limited.
+  const f = fake({site: ['ok', [429, 'tts_429']], edge: ['ok']});
+  const log = [];
+  const msg = await speakAll(plan(3), {provider: 'site', fallback: 'edge', synthFn: f.fn,
+    sleep: c.sleep, now: c.now, random: () => 0.5, settings: settingsFast, log: (l) => log.push(l)})
+    .then(() => 'no throw', (e) => e.message);
+  eq(/speech failed on site after 6 attempt\(s\): http 429 tts_429/.test(msg), true, msg);
+  eq(/change the voice mid-video/.test(msg), true, msg);
+  eq(f.calls.filter((x) => x.provider === 'edge').length, 0, 'the fallback was never used');
+  eq(log.some((l) => /moves to edge/.test(l)), false, 'no switch was announced');
 });
 
 await check('a 400 falls back at once instead of burning the run on retries', async () => {
@@ -147,7 +161,7 @@ await check('no fallback configured means the primary error is reported, not swa
   const c = clock(); const f = fake({site: [[429, 'tts_429']]});
   const msg = await speakAll(plan(1), {provider: 'site', fallback: 'site', synthFn: f.fn,
     sleep: c.sleep, now: c.now, settings: settingsFast}).then(() => 'no throw', (e) => e.message);
-  eq(msg, 'speech failed: http 429 tts_429', 'reported');
+  eq(msg, 'speech failed on site after 6 attempt(s): http 429 tts_429', 'reported');
 });
 
 await check('the summary line makes the fallback rate readable at a glance', async () => {
