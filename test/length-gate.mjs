@@ -80,6 +80,16 @@ check('trimPlan scales a long plan toward the target and reports what changed', 
   eq(plan.scenes[2].voice, 'ج'.repeat(20), 'the short line is untouched');
 });
 
+check('a short video can still be trimmed, line by line', () => {
+  // Row 516ee526 asked for 10 s, the planner wrote three lines of about 40 characters, the audio
+  // measured 12.6 s, and the old 40-character floor left nothing to trim so the job was refused.
+  const line = 'القهوة بتزيد التركيز والانتباه لمدة ساعات بعد شربها.';
+  const plan = {scenes: [1, 2, 3].map((i) => ({type: 'stat', text: 'س' + i, voice: line}))};
+  const {changed} = trimPlan(plan, {targetSec: 10, measuredSec: 12.6});
+  eq(changed, [0, 1, 2], 'all three short lines are trimmed toward 10 s');
+  for (const sc of plan.scenes) ok(sc.voice.length < line.length, `line not shortened: ${sc.voice}`);
+});
+
 check('trimPlan does nothing when the video is not long', () => {
   const plan = {scenes: [{type: 'title', text: 't', voice: 'أ'.repeat(200)}]};
   const before = plan.scenes[0].voice;

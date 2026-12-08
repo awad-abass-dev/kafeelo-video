@@ -10,7 +10,7 @@
 // trimmed or the planner is asked again, and the audio is measured again. Outside 20% the job stops
 // and the customer is told the video could not be made at that length, rather than being handed a
 // ten-second clip for a one-minute request.
-export const LENGTH = {adjust: 0.10, deliver: 0.20, maxAdjustments: 2, minSceneChars: 12, minTrimChars: 40};
+export const LENGTH = {adjust: 0.10, deliver: 0.20, maxAdjustments: 2, minSceneChars: 12, minTrimSaving: 4};
 const EPS = 1e-9;
 
 // state: ok (inside 10%, render it), adjust (outside 10%, trim or extend and measure again),
@@ -62,9 +62,13 @@ export function trimPlan(plan, {targetSec, measuredSec}) {
   const changed = [];
   scenes.forEach((s, i) => {
     const text = typeof s.voice === 'string' ? s.voice : '';
-    // A short line saves almost nothing and reads worse for it, so only real lines are cut.
-    if (!text || text.length <= LENGTH.minTrimChars) return;
+    if (!text) return;
     const want = Math.max(LENGTH.minSceneChars, Math.round(text.length * factor));
+    // Every line is fair game when the video is long, including short ones: a ten-second request
+    // whose three lines were 40 characters each had nothing to trim under a 40-character floor and
+    // the job was refused instead (row 516ee526, 12.6 s for 10 s). Only a cut that saves nothing is
+    // skipped.
+    if (text.length - want < LENGTH.minTrimSaving) return;
     const next = trimText(text, want);
     if (next && next.length < text.length) { s.voice = next; changed.push(i); }
   });

@@ -103,6 +103,9 @@ const verdict=lengthVerdict(projectedSeconds(spoken,plan.scenes.length),targetSe
 if(!verdict.deliverable){
   console.error(`::error::length unreachable: ${spoken.toFixed(1)}s of audio for ${targetSec}s requested (${verdict.ratio}x) after ${adjustments} adjustment(s)`);
   console.error('length: not rendering, and not delivering, a video this far from the length that was paid for');
+  // The site owns the customer notice, so name the stage: a refusal about length is not a speech
+  // failure, and the customer should be told the length could not be met, not that the voice broke.
+  try{ fs.writeFileSync('stage.txt','length'); }catch(e){ /* the notice still goes out */ }
   process.exit(5);
 }
 if(verdict.state!=='ok'){
