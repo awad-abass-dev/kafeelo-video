@@ -65,7 +65,7 @@ try {
   assert.equal(out.scenes[7].sub, '@Kafeeelo_bot', 'the handle is ours, not the model’s');
   assert.equal(seen.url, '/api/video/plan');
   assert.equal(seen.key, 'hk');
-  assert.deepEqual(seen.body, {job_id: 'job-1', topic: 'القهوة', minutes: 2, voice: 'eg'});
+  assert.deepEqual(seen.body, {job_id: 'job-1', topic: 'القهوة', minutes: 2, seconds: 120, voice: 'eg'});
   passed++;
 
   // 2. A failing endpoint fails the step with the status and the body in the message.

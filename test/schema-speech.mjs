@@ -6,6 +6,12 @@
 // On 2026-12-06 14:46 a real row died at the plan step on this check alone:
 // "INVALID plan [ 'spoken length ~92s outside 96-156s for 2 min' ]". Four seconds short cost a
 // customer the video they had paid for, so the estimate is a warning now, not a refusal.
+//
+// 2026-12-08: the base rate moved from 11.4 to 9.15 characters per second. 9.15 is what the real
+// customer clip measured - 664 characters of speech came out as 72.6 s of audio (row 5ba90ef0,
+// run 48031200655) - so the estimate now leans high: it never promises less speech than a clip
+// actually took. That bias is deliberate. It is also why the estimate is only the first pass: the
+// measured audio after TTS is what the length gate holds a video to.
 import {validatePlan, speechWarning, estimateSpokenSeconds, estimatePlanSeconds, SPEECH} from '../schema.mjs';
 
 let pass = 0; const fails = [];
@@ -34,8 +40,12 @@ function makePlan(total, scenes = 8, minutes = 2) {
       text: 'فوائد المية', voice: fill(n)}))};
 }
 
-check('the estimate matches every measured clip within two seconds', () => {
-  for (const [text, measured, what] of CLIPS) near(estimateSpokenSeconds(text), measured, 2, what);
+check('the estimate is never short of a measured clip, and never more than 30% above', () => {
+  for (const [text, measured, what] of CLIPS) {
+    const est = estimateSpokenSeconds(text);
+    if (est < measured) throw new Error(`${what}: estimate ${est.toFixed(2)}s is short of the measured ${measured}s`);
+    if (est > measured * 1.3) throw new Error(`${what}: estimate ${est.toFixed(2)}s is more than 30% above the measured ${measured}s`);
+  }
 });
 
 check('punctuation moves the estimate, not just character count', () => {
@@ -45,7 +55,7 @@ check('punctuation moves the estimate, not just character count', () => {
 });
 
 check('the flat 700 a minute rate is gone', () => {
-  eq(SPEECH.charsPerSecond, 11.4, 'base rate');
+  eq(SPEECH.charsPerSecond, 9.15, 'base rate');
   const minute = estimateSpokenSeconds(fill(700));
   if (!(minute > 66)) throw new Error(`700 chars should estimate over a minute, got ${minute.toFixed(1)}s`);
 });
@@ -53,7 +63,11 @@ check('the flat 700 a minute rate is gone', () => {
 check('the row that died at 14:46 would not die now', () => {
   const p = makePlan(900);
   eq(validatePlan(p, 2), [], 'no hard error, so the job runs');
-  eq(speechWarning(p, 2), 'spoken length ~90s outside 96-156s for 2 min', 'and the run log says how far off it is');
+  // At 9.15 characters per second this plan estimates about 111 s, inside the 96-156 s band for two
+  // minutes, so the log says nothing at all. It is the measured audio that decides delivery now.
+  eq(speechWarning(p, 2), null, 'inside the band at the measured rate, so no warning');
+  const short = makePlan(600);
+  if (!/^spoken length ~\d+s outside 96-156s for 2 min$/.test(speechWarning(short, 2))) throw new Error(speechWarning(short, 2));
 });
 
 check('a plan at about 540 characters a minute is inside the band and says nothing', () => {

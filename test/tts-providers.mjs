@@ -101,9 +101,10 @@ await check('none still means on-screen text only', async () => {
   eq(await synth('none', 'نص', out, {voice: 'eg'}), null, 'returns null');
 });
 
-await check('build.mjs still defaults to edge, passes a style through, and speaks through the resilient seam', () => {
+await check('build.mjs defaults to the site voice, passes a style through, and speaks through the resilient seam', () => {
   const b = fs.readFileSync(path.resolve('build.mjs'), 'utf8');
-  if (!b.includes("TTS_PROVIDER||'edge'")) throw new Error('edge is no longer the default provider');
+  if (!b.includes("TTS_PROVIDER||'site'")) throw new Error('the site voice is no longer the default provider');
+  if (b.includes("TTS_PROVIDER||'edge'")) throw new Error('edge is back as the default provider');
   if (!b.includes('style:plan.style||process.env.TTS_STYLE')) throw new Error('style is not passed to the provider');
   if (!b.includes('speakAll')) throw new Error('build.mjs no longer paces, retries and falls back');
   if (!b.includes("writeFileSync('speech.json'")) throw new Error('the per-scene provider record is not written');
@@ -111,4 +112,4 @@ await check('build.mjs still defaults to edge, passes a style through, and speak
 
 server.close();
 if (fails.length) { console.error('FAIL\n' + fails.join('\n')); process.exit(1); }
-console.log(`PASS ${pass} groups: provider list, site audio written, endpoint status surfaced, 429 fields, json-in-200 refused, missing url named, unknown provider named, none, edge default and resilient seam`);
+console.log(`PASS ${pass} groups: provider list, site audio written, endpoint status surfaced, 429 fields, json-in-200 refused, missing url named, unknown provider named, none, site default and resilient seam`);
