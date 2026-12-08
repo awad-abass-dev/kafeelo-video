@@ -25,12 +25,18 @@ check('the planner can be asked again for more speech without crashing', () => {
   ok(!/Assignment to constant/.test(r.stderr || ''), 'the revision note threw');
 });
 
-check('the projection matches what the frame plan clamps to', () => {
+check('the projection matches what the frame plan clamps to, in both directions', () => {
   // 10.0s of audio plus 1.8s of padding for a 10s request is a 10.005s file, not an 11.8s one.
-  eq(projectedFileSeconds(10.0, 3, 10), 10, 'short request, clamped');
+  eq(projectedFileSeconds(10.0, 3, 10), 10, 'short request, padding trimmed');
   eq(projectedFileSeconds(55.5, 4, 60), 57.9, 'under the target, padding kept');
-  // Speech cannot be trimmed, so a long script is still judged on its own length.
-  eq(Math.round(projectedFileSeconds(70, 4, 60) * 10) / 10, 72.4, 'over the target, still long');
+  // Speech longer than the target is the floor: the padding goes, the speech does not.
+  eq(projectedFileSeconds(10.6, 3, 10), 10.6, 'a little over, judged on the speech');
+  eq(lengthVerdict(projectedFileSeconds(10.6, 3, 10), 10).deliverable, true, '10.6s for 10s still ships');
+  eq(projectedFileSeconds(70, 4, 60), 70, 'well over, judged on the speech');
+  eq(lengthVerdict(projectedFileSeconds(70, 4, 60), 60).state, 'adjust', '1.167x is a warning, not a refusal');
+  // Genuinely over-long still refuses.
+  eq(lengthVerdict(projectedFileSeconds(75, 4, 60), 60).deliverable, false, '1.25x must not ship');
+  eq(lengthVerdict(projectedFileSeconds(44.6, 4, 60), 60).deliverable, false, '0.78x must not ship');
 });
 
 check('a video inside 10% of the request renders as it is', () => {

@@ -62,7 +62,7 @@ function replan(){
 // What the customer receives is the audio plus the 0.6 s pad each scene keeps, so that is the number
 // the gate judges. Measuring only the audio called a 56.1 s video "0.895x of 60 s" on a real run
 // (39c78ab1) when the delivered file was 0.935x, inside the band.
-// Judged on the file the frame plan will actually produce, clamp included (length.mjs).
+// Judged on the file the frame plan will actually produce, padding trimmable and speech not (length.mjs).
 const projectedSeconds=(audio,nScenes)=>projectedFileSeconds(audio,nScenes,targetSec);
 
 // Speak, measure the audio that actually exists, and drive it into the band before rendering.

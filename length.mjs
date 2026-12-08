@@ -18,14 +18,18 @@ const EPS = 1e-9;
 // never delivered, whatever the adjustments managed to do.
 // What the delivered file will measure, not what the audio plus padding adds up to.
 //
-// The frame plan clamps the total to the requested length by trimming padding (and, if it has to,
-// the tail of the last scene), so a ten second request with 10.0s of audio and 1.8s of padding is a
-// 10.005s file, not the 11.8s the gate used to judge (row 5877cb19, 2026-12-08). Padding can be
-// trimmed; speech cannot, so an over-long audio is still judged on its own length.
+// The frame plan trims padding to hit the requested length: a ten second request with 10.0s of audio
+// and 1.8s of padding is a 10.005s file, not the 11.8s the gate used to judge (row 5877cb19), and a
+// ten second request with 10.6s of audio would have been a ~10.6s file, inside the band, but the
+// padded 12.4s refused it (row 2c63eab0, 2026-12-08). So both directions are judged on the file that
+// will actually be produced: padding can be trimmed, speech cannot. The band itself is unchanged.
 export function projectedFileSeconds(audioSec, nScenes, targetSec, pad = 0.6) {
   const padded = audioSec + pad * nScenes;
   if (!targetSec) return padded;
-  return audioSec > targetSec ? padded : Math.min(padded, targetSec);
+  // Speech alone is longer than the target: that is the floor, and the padding goes.
+  if (audioSec > targetSec) return audioSec;
+  // Otherwise the padding is trimmed down to whatever brings the file to the target.
+  return Math.min(padded, targetSec);
 }
 
 export function lengthVerdict(measuredSec, targetSec) {
