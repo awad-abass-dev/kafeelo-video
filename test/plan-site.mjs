@@ -102,7 +102,20 @@ try {
   }
   passed++;
 
-  console.log(`PASS ${passed} groups: site plan used, failing endpoint readable, missing key named, missing url named, stub guarded, stub fits every length`);
+  // 7. The outro carries the channel's own address, not another app's handle. A video delivered on
+  // WhatsApp ended on @Kafeeelo_bot (2026-12-14), which sends a WhatsApp customer to Telegram.
+  r = await run({PLATFORM: 'whatsapp'});
+  assert.equal(r.code, 0, r.output);
+  let wa = JSON.parse(readFileSync(path.join(root, 'scenes.json'), 'utf8'));
+  assert.equal(wa.scenes[7].sub, 'واتساب 201158245756', 'a WhatsApp video carries the WhatsApp number');
+  assert.ok(/outro carries .*whatsapp/.test(r.output), r.output);
+  r = await run({PLATFORM: 'telegram'});
+  assert.equal(r.code, 0, r.output);
+  wa = JSON.parse(readFileSync(path.join(root, 'scenes.json'), 'utf8'));
+  assert.equal(wa.scenes[7].sub, '@Kafeeelo_bot', 'a Telegram video keeps the bot handle');
+  passed++;
+
+  console.log(`PASS ${passed} groups: site plan used, failing endpoint readable, missing key named, missing url named, stub guarded, stub fits every length, outro follows the channel`);
 } finally {
   server.close();
   for (const d of dirs) rmSync(d, {recursive: true, force: true});

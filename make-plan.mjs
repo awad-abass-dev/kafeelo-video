@@ -15,8 +15,17 @@ const mins = seconds / 60;
 const CPM = Number(process.env.SPEECH_CPM || 549);
 const voice = process.env.VOICE || 'eg';
 const provider = process.env.PLAN_PROVIDER || 'stub';
-// The bot handle is fixed, not model output: a wrong handle on screen sends customers nowhere.
-const HANDLE = process.env.BOT_HANDLE || '@Kafeeelo_bot';
+// The handle is fixed, not model output: a wrong one on screen sends customers nowhere, and the
+// channel matters as much as the name. A Telegram handle on a video delivered over WhatsApp points
+// the customer at the wrong app (delivered 2026-12-14), so the outro carries the channel the row is
+// delivered on. The fetch step writes the row's platform to meta.json before this runs.
+const rowPlatform = (() => {
+  if (process.env.PLATFORM) return String(process.env.PLATFORM);
+  try { return String(JSON.parse(fs.readFileSync('meta.json', 'utf8')).platform || ''); } catch { return ''; }
+})();
+const HANDLE = rowPlatform === 'whatsapp'
+  ? (process.env.WHATSAPP_HANDLE || 'واتساب 201158245756')
+  : (process.env.BOT_HANDLE || '@Kafeeelo_bot');
 // The stub writes placeholder text. It may only ever produce a plumbing test, so it refuses to run
 // for anything that is not a smoke row: a customer must never receive "النقطة الأولى".
 if (provider === 'stub' && process.env.ALLOW_STUB !== 'true') {
@@ -188,7 +197,7 @@ else {
 plan.voice = plan.voice || voice;
 // Whatever the planner wrote, the outro carries the real handle.
 const outro = [...(Array.isArray(plan.scenes) ? plan.scenes : [])].reverse().find((x) => x && x.type === 'outro');
-if (outro) outro.sub = HANDLE;
+if (outro) { outro.sub = HANDLE; console.log(`outro carries ${HANDLE} for ${rowPlatform || 'an unknown channel'}`); }
 const errs = validatePlan(plan, mins);
 if (errs.length) { console.error('INVALID plan', errs); process.exit(2); }
 // Length is reported, never fatal: the customer gets the video they paid for and the run log says

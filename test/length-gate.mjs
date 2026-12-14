@@ -5,7 +5,8 @@
 // shipped as a ten-second video. In the other direction a one-minute request shipped 75 s of video
 // from 72.6 s of audio (1.21x). These checks hold the bands, the trim arithmetic, and the wiring in
 // build.mjs that refuses to render outside 20%.
-import {LENGTH, lengthVerdict, charsFor, trimText, trimPlan, projectedFileSeconds} from '../length.mjs';
+import {LENGTH, FLOOR, MAX_EXTENSIONS, lengthVerdict, charsFor, trimText, trimPlan, unspokenMaterial,
+  extensionScene, projectedFileSeconds} from '../length.mjs';
 import fs from 'node:fs';
 import {spawnSync} from 'node:child_process';
 
@@ -152,6 +153,51 @@ check('the build step is given the planner it needs to ask for more speech', () 
   const step = y.slice(y.indexOf('Voice and frame plan'), y.indexOf('Render 1080p'));
   ok(/PLAN_PROVIDER/.test(step), 'the build step has no PLAN_PROVIDER, so a short plan cannot be re-asked');
   ok(/SITE_PLAN_URL/.test(step), 'the build step has no SITE_PLAN_URL, so a short plan cannot be re-asked');
+});
+
+check('a short script is extended from the plan\u2019s own material, not delivered short', () => {
+  // 2026-12-14: a one-minute row came out 51.5 s (0.859x), the site planner takes no longer request,
+  // and trimming cannot add speech, so the video shipped 8.5 s short. The plan carries text it never
+  // says; one more scene says it.
+  const plan = {title: 'خطوات تصميم المنزل السكني', scenes: [
+    {type: 'title', text: 'خطوات', sub: 'رحلة بناء بيت العمر', voice: 'كلام المشهد الأول.'},
+    {type: 'bullets', text: 'المراحل', items: ['دراسة قطعة الأرض والموقع', 'تحديد احتياجات الأسرة'], voice: 'كلام المشهد التاني.'},
+    {type: 'outro', text: 'ابدأ', sub: '@Kafeeelo_bot', voice: 'كلام الختام.'},
+  ]};
+  const material = unspokenMaterial(plan);
+  eq(material.length, 4, 'unspoken material');
+  ok(material.includes('دراسة قطعة الأرض والموقع'), 'a bullet is material');
+  ok(material.includes('رحلة بناء بيت العمر'), 'a subtitle is material');
+  ok(!material.includes('@Kafeeelo_bot'), 'a handle is not material');
+  ok(!material.includes('كلام المشهد الأول.'), 'spoken text is not material');
+
+  const ext = extensionScene(plan, {missingSec: 8.5, charsPerSecond: 10.1});
+  ok(ext.scene, 'no extension scene built: ' + ext.reason);
+  eq(ext.scene.type, 'bullets', 'type');
+  ok(ext.scene.items.length >= 2 && ext.scene.items.length <= 4, 'items ' + ext.scene.items.length);
+  ok(ext.scene.items.every((x) => x.length <= 50), 'an item is over the 50 char limit');
+  ok(ext.scene.voice.length <= 600, 'voice over the schema limit');
+  ok(ext.scene.text.length <= 70, 'heading over the schema limit');
+  ok(ext.scene.voice.length >= 8.5 * 10.1, 'the scene is too short to close the gap: ' + ext.scene.voice.length);
+  ok(!ext.scene.voice.includes('كلام المشهد'), 'it repeated something already spoken');
+
+  // Used material is not offered twice, and nothing is left once it has all been spoken.
+  const partial = extensionScene(plan, {missingSec: 8.5, charsPerSecond: 10.1, used: ext.items.slice(0, 2)});
+  ok(partial.scene, 'a second scene should still be possible from the remaining material');
+  ok(!partial.scene.items.some((x) => ext.items.slice(0, 2).includes(x)), 'material was reused');
+  eq(extensionScene(plan, {missingSec: 8.5, charsPerSecond: 10.1, used: material}).scene, null,
+    'no material should be left');
+  eq(extensionScene(plan, {missingSec: 0, charsPerSecond: 10.1}).scene, null, 'nothing missing means no scene');
+});
+
+check('build.mjs extends a short plan before it will deliver one', () => {
+  const b = fs.readFileSync(new URL('../build.mjs', import.meta.url), 'utf8');
+  ok(/extensionScene/.test(b), 'build.mjs never extends a short plan');
+  ok(/extendFromOwnMaterial/.test(b), 'build.mjs has no extension step');
+  ok(/FLOOR/.test(b), 'the extension does not use the 95% floor');
+  ok(/MAX_EXTENSIONS/.test(b), 'the extension is unbounded');
+  // The extension must be kept out of the long direction: trimming stays for a video that is too long.
+  ok(b.indexOf('extendFromOwnMaterial()') < b.indexOf('trimPlan(plan'), 'the extension runs after the trim');
 });
 
 if (fails.length) { console.error('FAIL\n' + fails.join('\n')); process.exit(1); }

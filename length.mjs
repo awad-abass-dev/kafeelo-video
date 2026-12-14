@@ -90,3 +90,67 @@ export function trimPlan(plan, {targetSec, measuredSec}) {
   });
   return {plan, changed};
 }
+
+// The floor a plan has to reach before a short script may be delivered at all.
+//
+// A script that is short cannot be trimmed into shape, and the site planner takes no longer request
+// (build.mjs says so in as many words). So a short plan used to be delivered short: on 2026-12-14 a
+// one minute row came out 51.5 s, 0.859x, inside the delivery band and therefore shipped. The plan
+// already carries text it never speaks: the bullets on the screen, a scene's subtitle, the title.
+// One more scene narrating that material adds real speech without inventing any, and trimming stays
+// where it belongs, on a video that is too long.
+export const FLOOR = 0.95;
+export const MAX_EXTENSIONS = 3;
+
+const cleanText = (t) => String(t == null ? '' : t).replace(/\s+/g, ' ').trim();
+const clipTo = (t, max) => {
+  const x = cleanText(t);
+  if (x.length <= max) return x;
+  const cut = x.lastIndexOf(' ', max);
+  return (cut > 0 ? x.slice(0, cut) : x.slice(0, max)).trim();
+};
+
+// Text the plan shows but never says, in the order a viewer meets it. Nothing here is written by
+// this file: it is the plan's own material, minus whatever is already spoken or already used by an
+// earlier extension, and minus handles, which belong to a channel, not to a sentence.
+export function unspokenMaterial(plan, used = []) {
+  const scenes = plan && Array.isArray(plan.scenes) ? plan.scenes : [];
+  const spoken = scenes.map((s) => cleanText(s && s.voice)).join(' ');
+  const taken = new Set((used || []).map(cleanText));
+  const out = [];
+  const push = (text) => {
+    const t = cleanText(text);
+    if (!t || t.startsWith('@') || taken.has(t) || spoken.includes(t)) return;
+    taken.add(t);
+    out.push(t);
+  };
+  for (const s of scenes) for (const it of (Array.isArray(s && s.items) ? s.items : [])) push(it);
+  for (const s of scenes) push(s && s.sub);
+  if (plan) push(plan.title);
+  return out;
+}
+
+// One bullets scene that speaks material the plan already carries, sized to the seconds still
+// missing. The words are the plan's own; the only added text is the connective a spoken list needs.
+export function extensionScene(plan, {missingSec, charsPerSecond, used = [], maxItems = 4}) {
+  const cps = Number(charsPerSecond) || 0;
+  const need = Number(missingSec) || 0;
+  if (!(need > 0)) return {scene: null, reason: 'nothing is missing'};
+  if (!(cps > 0)) return {scene: null, reason: 'no measured speaking rate to size the scene by'};
+  const material = unspokenMaterial(plan, used).map((t) => clipTo(t, 50)).filter((t) => t.length >= 3);
+  if (material.length < 2) return {scene: null, reason: 'the plan has no unspoken material left'};
+  const want = Math.round(need * cps) + 24;
+  const items = [];
+  let len = 0;
+  for (const t of material) {
+    if (items.includes(t)) continue;
+    items.push(t);
+    len += t.length + 2;
+    if (items.length >= 2 && len >= want) break;
+    if (items.length >= maxItems) break;
+  }
+  if (items.length < 2) return {scene: null, reason: 'not enough unspoken material left'};
+  const voice = 'ومن أهم النقاط: ' + items.join('، ') + '.';
+  const heading = clipTo((plan && plan.title) || '', 70) || 'نقاط مهمة';
+  return {scene: {type: 'bullets', text: heading, items, voice}, items};
+}

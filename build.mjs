@@ -3,7 +3,7 @@
 // The spoken length is gated here, not warned about: see length.mjs and the loop below.
 import fs from 'node:fs'; import path from 'node:path'; import {execFileSync} from 'node:child_process';
 import {validatePlan, estimatePlanSeconds} from './schema.mjs'; import {speakAll, summaryLine} from './tts/speak.mjs';
-import {LENGTH, lengthVerdict, trimPlan, projectedFileSeconds} from './length.mjs';
+import {LENGTH, FLOOR, MAX_EXTENSIONS, lengthVerdict, trimPlan, extensionScene, projectedFileSeconds} from './length.mjs';
 import {sceneLayout, FRAME} from './fit.mjs';
 const [,,inp,minutes='3']=process.argv; const provider=process.env.TTS_PROVIDER||'site';
 const plan=JSON.parse(fs.readFileSync(inp,'utf8'));
@@ -40,7 +40,7 @@ function replan(){
   // longer request returns the same short script (a one-minute row came back 44.6s twice on
   // 2026-12-08). There is nothing to ask, and the gate must say so rather than pretend it tried.
   if((process.env.PLAN_PROVIDER||'')==='site'){
-    console.log('length: the site planner writes the script and takes no longer request, so it cannot be asked again');
+    console.log('length: the site planner writes the script and takes no longer request, so it cannot be asked again; extending the plan from its own material instead');
     return false;
   }
   if(!fs.existsSync('topic.txt')){ console.log('length: no topic.txt, so the planner cannot be asked again'); return false; }
@@ -70,7 +70,41 @@ const projectedSeconds=(audio,nScenes)=>projectedFileSeconds(audio,nScenes,targe
 // (short), and the audio is measured again. Outside 20% the job stops: a ten-second clip for a
 // one-minute request is not a video, it is a refund with extra steps.
 const reuse={};
-let speech=null, adjustments=0;
+let speech=null, adjustments=0, extensions=0;
+
+// A short script cannot be trimmed into shape, and the site planner takes no longer request, so the
+// only honest way to reach the length the customer paid for is to say more of what the plan already
+// carries: one scene at a time, validated and layout-checked before it is kept, never more than the
+// plan's own material allows. Returns true only if a scene was added and the plan still validates.
+const usedItems=[];
+function extendFromOwnMaterial(){
+  if(extensions>=MAX_EXTENSIONS){ console.log('length: no more scenes to add from the plan\u2019s own material'); return false; }
+  const projected=projectedSeconds(spoken,plan.scenes.length);
+  const missing=targetSec*FLOOR-projected;
+  const chars=plan.scenes.reduce((n,s)=>n+((s.speechSec!=null&&s.voice)?s.voice.trim().length:0),0);
+  const cps=spoken>0&&chars>0?chars/spoken:0;
+  const ext=extensionScene(plan,{missingSec:missing,charsPerSecond:cps,used:usedItems});
+  if(!ext.scene){ console.log('length: cannot extend the plan: '+ext.reason); return false; }
+  let at=plan.scenes.length;
+  for(let i=plan.scenes.length-1;i>=0;i--) if(plan.scenes[i]&&plan.scenes[i].type==='outro'){ at=i; break; }
+  plan.scenes.splice(at,0,ext.scene);
+  const bad=validatePlan(plan,+minutes);
+  const L=sceneLayout(ext.scene,{headMax:180});
+  if(bad.length||L.height>FRAME.safeHeight+200){
+    plan.scenes.splice(at,1);
+    console.log('length: cannot extend the plan: '+(bad.length?bad.join('; '):`the added scene needs ${Math.round(L.height)}px`));
+    return false;
+  }
+  // The scenes after the insertion point moved one along; the audio already spoken is still theirs.
+  const moved={};
+  for(const [k,v] of Object.entries(reuse)){ const i=Number(k); moved[i>=at?i+1:i]=v; }
+  for(const k of Object.keys(reuse)) delete reuse[k];
+  Object.assign(reuse,moved);
+  usedItems.push(...ext.items);
+  extensions++;
+  console.log(`length: added a scene of the plan's own material at scene ${at+1} (${ext.items.length} item(s)), measuring again`);
+  return true;
+}
 // A voice that will not speak after its retries is an honest failure, not a reason to swap speakers:
 // speak.mjs throws rather than mixing voices, so the reason is written where the row can carry it.
 try {
@@ -100,14 +134,17 @@ for(;;){
   if(v.state==='ok'||adjustments>=LENGTH.maxAdjustments) break;
   adjustments++;
   if(v.deltaSec<0){
+    // Short. Trimming can only remove speech, so it is never the answer here: ask the planner once
+    // more when the provider can be asked, and otherwise extend the plan from its own material.
+    const asked=replan();
+    if(asked){ for(const k of Object.keys(reuse)) delete reuse[k]; console.log(`length: asked the planner for more speech (adjustment ${adjustments}), measuring again`); }
+    else if(extendFromOwnMaterial()){ /* the extension logs itself */ }
+    else break;
+  } else {
     const {changed}=trimPlan(plan,{targetSec,measuredSec:spoken});
     if(!changed.length){ console.log('length: nothing left to trim'); break; }
     for(const i of changed) delete reuse[i];
     console.log(`length: trimmed ${changed.length} line(s) toward ${targetSec}s (adjustment ${adjustments}), measuring again`);
-  } else {
-    if(!replan()) break;
-    for(const k of Object.keys(reuse)) delete reuse[k];
-    console.log(`length: asked the planner for more speech (adjustment ${adjustments}), measuring again`);
   }
 }
 
