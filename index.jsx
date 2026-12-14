@@ -1,9 +1,15 @@
 import React from 'react';
 import {registerRoot, Composition, AbsoluteFill, Sequence, Audio, staticFile, useCurrentFrame, interpolate, spring, useVideoConfig} from 'remotion';
+import {loadFont} from '@remotion/fonts';
 import scenes from './plan.json';
 import {sceneLayout, FRAME} from './fit.mjs';
 const FPS=30;
-const font='"Noto Sans Arabic","Noto Sans",sans-serif';
+// 2026-12-14: الخط كان بيتجاب من خطوط النظام (Noto Sans Arabic) اللي بتتسطّب في الـworkflow.
+// لو الصورة اتغيرت أو الحزمة اتشالت، العربي بيطلع مربعات فاضية في فيديو بيوصل لعميل.
+// فبنحمّل خط المستودع نفسه (fonts/Cairo.ttf) زي brand.jsx بالظبط، والنظام يبقى احتياطي بس.
+loadFont({family: 'Cairo', url: staticFile('fonts/Cairo.ttf'), weight: '700'});
+loadFont({family: 'Cairo', url: staticFile('fonts/Cairo.ttf'), weight: '900'});
+const font='"Cairo","Noto Sans Arabic","Noto Sans",sans-serif';
 // A handle like @Kafeelo_bot inside an RTL paragraph gets bidi-reordered and the @ jumps to the
 // end. Anything without Arabic letters is isolated as one left-to-right run so it renders as typed.
 const iso=(t)=>{const x=String(t==null?'':t);return /[\u0600-\u06FF]/.test(x)?x:`\u2066${x}\u2069`;};
