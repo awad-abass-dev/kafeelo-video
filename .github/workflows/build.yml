@@ -1,0 +1,36 @@
+name: build
+# عامل البناء الخارجي. وظيفة بناء واحدة في كل تشغيل، بتتقسّم على نداءات قصيرة على الموقع
+# (next -> plan -> page × n -> deliver). السبب: الفانكشن سقفها ٦٠ ثانية، ومتجر بخمس صفحات
+# مايخلصش جوّاها، والوظيفة كانت بتفشل في نص الطريق.
+#
+# المستودع ده عام: ممنوع أي نص عميل في اللوجز. السكريبت بيطبع id ولينك وحالة بس.
+# الأسرار المطلوبة: BUILD_HOOK_KEY (نفس مفتاح ya_video_keycheck على السيرفر).
+on:
+  repository_dispatch:
+    types: [build]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: build-worker
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Build one job
+        env:
+          SITE_URL: ${{ vars.SITE_URL }}
+          BUILD_HOOK_KEY: ${{ secrets.BUILD_HOOK_KEY }}
+        run: |
+          set -eu
+          if [ -z "${BUILD_HOOK_KEY:-}" ]; then
+            echo "::error::BUILD_HOOK_KEY is not set on this repository"
+            exit 1
+          fi
+          node build-worker.mjs
