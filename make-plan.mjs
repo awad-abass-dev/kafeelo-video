@@ -5,6 +5,36 @@ import fs from 'node:fs';
 import {validatePlan, estimatePlanSeconds, speechWarning, layoutWarnings} from './schema.mjs';
 
 const req = process.env.REQUEST_TEXT || '';
+// "اعمل اعلان عن نفسك" asks for an ad about Kafeelo itself. A real 20 second row with that request
+// came back as an ad for a funding service ("محتاج تمويل لمشروعك؟ كفيلو هي الحل الأسرع", delivered
+// 2026-12-21) and the customer asked what Kafeelo had to do with funding. The planner only ever
+// sees the topic, so the brief rides along with it, and the plan is checked before it ships.
+const SELF_AD = /عن\s+(?:نفسك|نفسكو|نفسه|ك[اف]{1,2}ف?يل+و|المنص[هة])|(?:اعلان|فيديو|اعمل|اعملي|محتاج)[^\n]{0,24}(?:نفسك|ك[اف]{1,2}ف?يل+و)|عرف(?:نا|ني)?\s+(?:بنفسك|نفسك)|انت(?:و|وا)?\s+مين/;
+const SELF_AD_CAPS = 'بناء المواقع، نشر المحتوى، عمل الفيديوهات، التذكير بالمواعيد، والرد على الشات على واتساب وتيليجرام';
+const SELF_AD_BRIEF = `الفيديو ده إعلان عن كفيلو نفسها (المنصة)، مش عن أي خدمة تانية. اتكلم بس عن قدرات كفيلو: ${SELF_AD_CAPS}. ` +
+  'ممنوع تجيب سيرة التمويل أو القروض أو أي خدمة مش من كفيلو، وممنوع تحط اسم كفيلو جوه إعلان لخدمة تانية.';
+const SELF_AD_RETRY = ' المحاولة اللي فاتت كتبت عن موضوع تاني خالص. اكتب من أول السطر إعلان عن كفيلو نفسها وقدراتها بس.';
+const selfAd = SELF_AD.test(req);
+const KAFEELO = /ك[اف]{1,2}ف?يل+و|kafeelo/i;
+// The delivered script named Kafeelo and was still an ad for a funding service, so naming the brand
+// is not enough. An ad about Kafeelo has to talk about what Kafeelo does: at least two of these.
+const CAPABILITIES = [
+  /مواقع|موقع|سايت|ويب|web/i,
+  /نشر|بوست|سوشيال|انستجرام|فيسبوك|تيك توك|tiktok/i,
+  /فيديو/,
+  /تذكير|مواعيد|ميعاد|منبه|reminder/i,
+  /شات|محادث|واتساب|تيليجرام|تلجرام|whatsapp|telegram/i,
+];
+// Every piece of text the customer would read or hear, so a mention anywhere counts.
+function planText(p) {
+  const scenes = (p && Array.isArray(p.scenes)) ? p.scenes : [];
+  const bits = [p && p.title, ...scenes.flatMap((s) => (s ? [s.text, s.sub, s.voice, ...(Array.isArray(s.items) ? s.items : [])] : []))];
+  return bits.filter(Boolean).join(' ').replace(/[\u0640\u064B-\u0652]/g, '');
+}
+function onTopicSelfAd(p) {
+  const text = planText(p);
+  return KAFEELO.test(text) && CAPABILITIES.filter((r) => r.test(text)).length >= 2;
+}
 const minutes = Number(process.env.MINUTES || 3);
 // The length the customer actually asked for, in seconds. A 10 second request used to be rounded up
 // to a whole minute and charged as one (2026-12-08), so seconds is the number that drives the plan.
@@ -36,9 +66,12 @@ if (provider === 'stub' && process.env.ALLOW_STUB !== 'true') {
 
 // 540 characters a spoken minute is what Egyptian Arabic actually measures on edge-tts; see
 // SPEECH in schema.mjs for the punctuation-aware estimate the plan is then checked against.
+// What the planner is told the video is about. Identical to the request unless it asks for an ad
+// about Kafeelo itself, in which case the brief says what the script has to be about.
+const topicSent = selfAd ? `${req}\n\n${SELF_AD_BRIEF}` : req;
 let prompt = fs.readFileSync('prompt.md', 'utf8')
   .replaceAll('{MINUTES}', String(mins))
-  .replaceAll('{TOPIC}', req)
+  .replaceAll('{TOPIC}', topicSent)
   .replaceAll('{SCENES}', String(Math.max(3, Math.round(mins * 4))))
   .replaceAll('{TOTAL_CHARS}', String(Math.round((seconds * CPM) / 60)));
 
@@ -107,7 +140,7 @@ function stubPlan() {
 // The product's own planner: the site holds the model key, so the worker asks it and never holds
 // one. Same shared secret as the outcome hook. Returns the plan in the shape ya_video_set_scenes
 // takes, or throws with the status and the body so a failure is readable from the run log.
-async function callSitePlan() {
+async function callSitePlan(attempt = 0) {
   const url = process.env.SITE_PLAN_URL ||
     (process.env.SITE_HOOK_URL ? new URL('/api/video/plan', process.env.SITE_HOOK_URL).origin + '/api/video/plan' : '');
   // The hook secret is the documented auth. Until it is installed on the repo, fall back to the
@@ -118,7 +151,7 @@ async function callSitePlan() {
   const r = await fetch(url, {
     method: 'POST',
     headers: {'Content-Type': 'application/json', 'x-video-hook': key},
-    body: JSON.stringify({job_id: process.env.JOB_ID || '', topic: req, minutes, seconds, voice}),
+    body: JSON.stringify({job_id: process.env.JOB_ID || '', topic: topicSent + (selfAd && attempt ? SELF_AD_RETRY : ''), minutes, seconds, voice}),
     signal: AbortSignal.timeout(60000),
   });
   const text = await r.text();
@@ -184,15 +217,30 @@ function parse(text) {
   return JSON.parse(text.slice(s, e + 1));
 }
 
-let plan;
-if (provider === 'stub') plan = stubPlan();
-else if (provider === 'site') plan = await callSitePlan();
-else {
+async function generate(attempt = 0) {
+  if (provider === 'stub') return stubPlan();
+  if (provider === 'site') return callSitePlan(attempt);
+  if (attempt) prompt += '\n' + SELF_AD_RETRY;
   let lastErr;
-  for (let attempt = 0; attempt < 2; attempt++) {
-    try { plan = parse(await callModel()); break; } catch (e) { lastErr = e; }
+  for (let i = 0; i < 2; i++) {
+    try { return parse(await callModel()); } catch (e) { lastErr = e; }
   }
-  if (!plan) { console.error('model failed: ' + lastErr.message); process.exit(1); }
+  console.error('model failed: ' + lastErr.message);
+  process.exit(1);
+}
+
+let plan = await generate(0);
+// A self-ad that names Kafeelo but talks about something else is still the wrong ad. Ask once more
+// with the brief spelled out, and if it still misses, fail the row: the customer must not be sent an
+// ad for another product.
+if (selfAd && !onTopicSelfAd(plan)) {
+  console.log('self-ad request: the plan is not about what Kafeelo does, asking the planner once more with the brief');
+  const retry = await generate(1);
+  if (onTopicSelfAd(retry)) plan = retry;
+  else {
+    console.error('INVALID plan: the request asked for an ad about Kafeelo, but the script is about something else');
+    process.exit(2);
+  }
 }
 plan.voice = plan.voice || voice;
 // Whatever the planner wrote, the outro carries the real handle.

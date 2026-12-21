@@ -193,7 +193,8 @@ async function fetchJob(id) {
   // The row carries the requested length in seconds; the planner needs it or a 10 second request
   // is planned as a whole minute.
   fs.writeFileSync('seconds.txt', String(job.seconds ?? (job.minutes ?? 3) * 60));
-  console.log(`fetched job ${id}: ${job.platform}, ${job.minutes} min, voice ${job.voice}, ` +
+  console.log(`fetched job ${id}: ${job.platform}, ${job.seconds ?? (job.minutes ?? 3) * 60}s requested ` +
+    `(row label ${job.minutes} min), voice ${job.voice}, ` +
     `plan ${job.scenes ? 'already stored' : 'to be written'}`);
 }
 
