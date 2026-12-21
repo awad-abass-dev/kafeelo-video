@@ -24,3 +24,18 @@ jobs:
             node "$f" || fail=1
           done
           exit $fail
+  # The build worker now reviews every page in a real browser before delivering it, so that check
+  # needs its own job: the unit job stays fast, and this one proves a deliberately broken page is
+  # caught (broken image, dead button, sideways scroll, internal text) and a sound page is not.
+  browser:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: npm ci
+      - name: Chromium
+        run: npx playwright install --with-deps chromium
+      - name: page check
+        run: node test/check-page.mjs

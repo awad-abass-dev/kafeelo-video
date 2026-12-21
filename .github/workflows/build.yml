@@ -5,6 +5,11 @@ name: build
 #
 # المستودع ده عام: ممنوع أي نص عميل في اللوجز. السكريبت بيطبع id ولينك وحالة بس.
 # الأسرار المطلوبة: SITE_HOOK_KEY — نفس المفتاح اللي مسارات الفيديو بتتحقق بيه، وموجود هنا أصلاً.
+#
+# 2026-12-22: قبل التسليم، العامل بيفتح الصفحات في كروميوم (Playwright) ويشوفها بنفسه:
+# صور بتحمّل، أزرار شغالة، مفيش سكرول أفقي على 390px، مفيش نص داخلي. عشان كده المتصفح
+# بيتسطّب هنا لوحده في مجلد منفصل ($HOME/pw) — من غير ما ننزّل ديبندنسيز الفيديو كل تشغيل —
+# وبيتعرّف عليه بـNODE_PATH.
 on:
   repository_dispatch:
     types: [build]
@@ -23,6 +28,14 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Browser for the pre-delivery check
+        run: |
+          set -eu
+          mkdir -p "$HOME/pw"
+          cd "$HOME/pw"
+          npm init -y >/dev/null
+          npm i playwright@1.66.1 --no-audit --no-fund
+          npx playwright install --with-deps chromium
       - name: Build one job
         env:
           SITE_URL: ${{ vars.SITE_URL }}
@@ -33,4 +46,5 @@ jobs:
             echo "::error::SITE_HOOK_KEY is not set on this repository"
             exit 1
           fi
+          export NODE_PATH="$HOME/pw/node_modules"
           node build-worker.mjs

@@ -6,16 +6,24 @@
 // الدورة على السيرفر (كلها بمفتاح العامل في هيدر x-build-hook):
 //   next    -> يحجز وظيفة من الطابور
 //   plan    -> خطة الصفحات: {ok, pages:[{name, brief}]} — كل صفحة الطلب بيسمّيها + index.html
-//   page    -> صفحة واحدة: {ok, name, html}
-//   deliver -> {job, pages:[{name, html}]} -> {ok, url, delivery}
+//   page    -> صفحة واحدة: {ok, name, bytes, html}
+//   deliver -> {job, pages:[{name, html}]} -> {ok, url, delivery, pages}
 //   fail    -> رجوع للطابور أو استرجاع، لو أي خطوة وقعت
 //
-// التسليم بيرد كمان {ok:false, error:"missing_pages:a.html,b.html"}: يعني الصفحات دي لسه
-// مش مبنية، فبناها وبعت تاني (بحد أقصى جولتين). publish_failed مش كده: دي وقفة حقيقية.
+// 2026-12-22: كفيلو بيراجع نفسه قبل التسليم. بعد البناء بيفتح كل صفحة في كروميوم (check-page.mjs)،
+// ولو لقى عيب بيرجّع الصفحة بـdefects للمولّد يصلّحها، وبيعيد المراجعة. التسليم نفسه ممكن يرد
+// check:[{id, page, detail}] لما فحص الموقع يمنع التسليم، فبنصلّح الصفحات دي ونسلّم تاني.
+// السقف ٣ دورات كاملة: بعدها fail بـtransient:false — العميل بياخد لينك شغال أو جملة صادقة،
+// ومابيتقالهوش «معلش في عيوب».
+//
+// التسليم بيرد كمان {ok:false, error:"missing_pages:a.html,b.html"}: صفحة بتشاور على صفحة مش موجودة،
+// فبناها وبعت تاني.
 //
 // قاعدة خصوصية: المستودع ده عام، فممنوع أي نص عميل في اللوجز أو في ملف جوّه المستودع.
-// اللي بنطبعه في الآخر: معرّف الوظيفة واللينك والحالة وأسماء صفحات لاتينية بس.
+// اللي بنطبعه: معرّف الوظيفة واللينك والحالة وعدّاد العيوب وأنواعها وأسماء صفحات لاتينية بس.
 // أي اسم صفحة فيه حروف غير لاتينية بيتحوّل لعدّاد، لأن الاسم ممكن يكون جاي من كلام العميل.
+
+import { reviewPages, MAX_DEFECTS, MAX_DETAIL } from './check-page.mjs';
 
 // المفتاح: SITE_HOOK_KEY — نفس المفتاح اللي مسارات الفيديو بتتحقق بيه (ya_video_keycheck)،
 // فمش محتاجين سر جديد ولا مفتاح جديد على السيرفر. مش VIDEO_WORKER_KEY: ده مفتاح مسار التسليم
@@ -27,7 +35,7 @@ const DEFAULTS = {
 
 // سقف واقي بس: تشغيل واحد مايعلّقش على متجر بثلاثين صفحة. الخطة العادية ٣-٦ صفحات.
 const MAX_PAGES = 12;
-const MAX_REDELIVER = 2;
+const MAX_CYCLES = 3;
 
 const post = async (fetchImpl, site, key, op, body) => {
   const r = await fetchImpl(site.replace(/\/+$/, '') + '/api/build/' + op, {
@@ -43,11 +51,23 @@ const post = async (fetchImpl, site, key, op, body) => {
   return data || { ok: false, error: 'empty' };
 };
 
+const clean = (s, n = MAX_DETAIL) => String(s == null ? '' : s).replace(/\s+/g, ' ').trim().slice(0, n);
+
 // أسماء الصفحات في اللوج: اللاتيني بس، والباقي عدّاد. الاسم ممكن يكون من كلام العميل.
 const safeNames = (list) => {
   const ascii = list.filter((n) => /^[A-Za-z0-9._-]{1,60}$/.test(String(n)));
   const hidden = list.length - ascii.length;
   return ascii.join(',') + (hidden ? (ascii.length ? ',' : '') + '+' + hidden : '');
+};
+
+// أنواع العيوب بس اللي بتتطبع. أي معرّف جاي من السيرفر ومش بالشكل ده بيتحسب عدّاد.
+const idsOf = (list) => {
+  const ids = [];
+  for (const d of list) {
+    const v = String((d && d.id) || '');
+    if (/^[A-Za-z0-9_-]{1,30}$/.test(v) && !ids.includes(v)) ids.push(v);
+  }
+  return ids.length ? ids.join(',') : '(' + list.length + ')';
 };
 
 const missingFrom = (err) => {
@@ -56,21 +76,26 @@ const missingFrom = (err) => {
   return m[1].split(',').map((s) => s.trim()).filter(Boolean);
 };
 
-const buildOne = async (f, S, K, job, page, names, say, id) => {
+// صفحة واحدة من المولّد. defects: جُمل قصيرة اتشافت في المتصفح، المولّد بيتقاله يصلّحها حرفياً.
+const buildOne = async (f, S, K, job, page, names, say, id, defects) => {
   const name = String((page && page.name) || '').trim();
   if (!name) throw new Error('plan:page_without_name');
-  const one = await post(f, S, K, 'page', { job, name, brief: String((page && page.brief) || ''), names });
+  const body = { job, name, brief: String((page && page.brief) || ''), names };
+  const list = (defects || []).map((d) => clean(d, MAX_DETAIL)).filter(Boolean).slice(0, MAX_DEFECTS);
+  if (list.length) body.defects = list;
+  const one = await post(f, S, K, 'page', body);
   if (!one.ok || !one.html) throw new Error('page:' + name + ':' + String(one.error || 'empty'));
-  say('page ' + id + ' ' + safeNames([name]) + ' bytes=' + String(one.html).length);
+  say('page ' + id + ' ' + safeNames([name]) + ' bytes=' + String(one.html).length + (list.length ? ' defects=' + list.length : ''));
   return { name: String(one.name || name), html: String(one.html) };
 };
 
 // وظيفة واحدة. بترجع { ran, ok, id, url, delivery, error } — من غير أي نص عميل.
-export async function runOnce({ site, key, fetchImpl, log } = {}) {
+export async function runOnce({ site, key, fetchImpl, log, review } = {}) {
   const S = (site || DEFAULTS.site).replace(/\/+$/, '');
   const K = key || DEFAULTS.key;
   const f = fetchImpl || fetch;
   const say = log || ((...a) => console.log(...a));
+  const look = review || reviewPages;
   if (!K) return { ran: false, ok: false, error: 'no_hook_key' };
 
   const next = await post(f, S, K, 'next', {});
@@ -89,33 +114,94 @@ export async function runOnce({ site, key, fetchImpl, log } = {}) {
     if (!planned.length) throw new Error('plan:no_pages');
     if (planned.length > MAX_PAGES) say('plan ' + id + ' capped at ' + MAX_PAGES + ' pages');
 
-    const pages = [];
+    const order = [];
+    const briefs = new Map();
+    const built = new Map();
     for (const p of planned.slice(0, MAX_PAGES)) {
-      pages.push(await buildOne(f, S, K, job, p, plannedNames, say, id));
+      const name = String((p && p.name) || '').trim();
+      if (!name) throw new Error('plan:page_without_name');
+      order.push(name);
+      briefs.set(name, String((p && p.brief) || ''));
+      built.set(name, (await buildOne(f, S, K, job, { name, brief: briefs.get(name) }, plannedNames, say, id)).html);
     }
 
-    let rounds = 0;
-    for (;;) {
+    // إصلاح صفحة أو أكتر بالعيوب اللي اتشافت. بيرجع عدد الصفحات اللي اتبعتت للمولّد تاني.
+    const repair = async (list) => {
+      const byPage = new Map();
+      for (const d of list) {
+        if (!d || !d.page) continue;
+        const name = String(d.page);
+        if (!byPage.has(name)) byPage.set(name, []);
+        const arr = byPage.get(name);
+        const text = clean(d.detail || d.id || '', MAX_DETAIL);
+        if (text && arr.length < MAX_DEFECTS && !arr.includes(text)) arr.push(text);
+      }
+      for (const [name, details] of byPage) {
+        if (!order.includes(name)) {
+          order.push(name);
+          briefs.set(name, '');
+        }
+        const one = await buildOne(f, S, K, job, { name, brief: briefs.get(name) || '' }, order.slice(), say, id, details);
+        built.set(name, one.html);
+      }
+      return byPage.size;
+    };
+
+    const pagesNow = () => order.map((n) => ({ name: n, html: built.get(n) })).filter((p) => p.html);
+
+    for (let cycle = 1; cycle <= MAX_CYCLES; cycle++) {
+      const pages = pagesNow();
+      let rv = { defects: [] };
+      try {
+        rv = await look(pages, { baseUrl: S });
+      } catch (e) {
+        rv = { defects: [], skipped: true, error: clean((e && e.message) || e, 120) };
+      }
+      const local = Array.isArray(rv && rv.defects) ? rv.defects : [];
+      if (rv && rv.skipped) say('check ' + id + ' cycle=' + cycle + ' skipped ' + clean(rv.error || '', 60));
+      else if (local.length) say('check ' + id + ' cycle=' + cycle + ' defects=' + local.length + ' ids=' + idsOf(local));
+      else say('check ' + id + ' cycle=' + cycle + ' clean pages=' + pages.length);
+
+      if (local.length) {
+        if (cycle >= MAX_CYCLES) throw new Error('check:defects_after_' + MAX_CYCLES + '_cycles(' + local.length + ')');
+        await repair(local);
+        continue;
+      }
+
       const d = await post(f, S, K, 'deliver', { job, pages });
+
       if (d.ok && d.url) {
-        say('delivered ' + id + ' ' + String(d.url) + ' ' + String(d.delivery || ''));
+        say('delivered ' + id + ' ' + String(d.url) + ' ' + String(d.delivery || '') + ' pages=' + pages.length);
         return { ran: true, ok: true, id, url: String(d.url), delivery: String(d.delivery || '') };
       }
+
       const missing = missingFrom(d.error);
-      const fresh = missing.filter((n) => !pages.some((p) => p.name === n));
-      if (fresh.length && rounds < MAX_REDELIVER) {
-        rounds++;
-        say('deliver ' + id + ' missing=' + safeNames(missing) + ' round=' + rounds);
+      if (missing.length) {
+        const fresh = missing.filter((n) => !built.has(n));
+        if (!fresh.length || cycle >= MAX_CYCLES) throw new Error('deliver:' + String(d.error || 'no_url'));
+        say('deliver ' + id + ' missing=' + safeNames(missing));
         for (const n of fresh) {
-          const fromPlan = planned.find((p) => String((p && p.name) || '') === n) || { name: n, brief: '' };
-          pages.push(await buildOne(f, S, K, job, fromPlan, plannedNames.concat(missing), say, id));
+          order.push(n);
+          briefs.set(n, '');
+          built.set(n, (await buildOne(f, S, K, job, { name: n, brief: '' }, order.slice(), say, id)).html);
         }
         continue;
       }
+
+      const siteCheck = (Array.isArray(d.check) ? d.check : []).filter((x) => x && x.page);
+      if (siteCheck.length) {
+        say('check ' + id + ' site=' + siteCheck.length + ' ids=' + idsOf(siteCheck));
+        if (cycle >= MAX_CYCLES) throw new Error('check:site_defects_after_' + MAX_CYCLES + '_cycles(' + siteCheck.length + ')');
+        await repair(siteCheck);
+        continue;
+      }
+
       throw new Error('deliver:' + String(d.error || 'no_url'));
     }
+    // السقف بيقفل الدورة، فالسطر ده مش بيوصل إلا لو المنطق اتغيّر.
+    throw new Error('check:cycles_exhausted');
   } catch (e) {
-    const reason = String((e && e.message) || e).slice(0, 150);
+    const reason = clean((e && e.message) || e, 150);
     const transient = transientOf(reason);
     say('failed ' + id + ' ' + reason + ' transient=' + transient);
     const fr = await post(f, S, K, 'fail', { job, reason, transient }).catch(() => ({ ok: false }));
