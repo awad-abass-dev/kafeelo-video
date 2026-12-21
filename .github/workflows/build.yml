@@ -4,7 +4,7 @@ name: build
 # مايخلصش جوّاها، والوظيفة كانت بتفشل في نص الطريق.
 #
 # المستودع ده عام: ممنوع أي نص عميل في اللوجز. السكريبت بيطبع id ولينك وحالة بس.
-# الأسرار المطلوبة: VIDEO_WORKER_KEY — نفس المفتاح اللي عامل الفيديو بيستخدمه، وموجود هنا أصلاً.
+# الأسرار المطلوبة: SITE_HOOK_KEY — نفس المفتاح اللي مسارات الفيديو بتتحقق بيه، وموجود هنا أصلاً.
 on:
   repository_dispatch:
     types: [build]
@@ -26,11 +26,11 @@ jobs:
       - name: Build one job
         env:
           SITE_URL: ${{ vars.SITE_URL }}
-          VIDEO_WORKER_KEY: ${{ secrets.VIDEO_WORKER_KEY }}
+          SITE_HOOK_KEY: ${{ secrets.SITE_HOOK_KEY }}
         run: |
           set -eu
-          if [ -z "${VIDEO_WORKER_KEY:-}" ]; then
-            echo "::error::VIDEO_WORKER_KEY is not set on this repository"
+          if [ -z "${SITE_HOOK_KEY:-}" ]; then
+            echo "::error::SITE_HOOK_KEY is not set on this repository"
             exit 1
           fi
           node build-worker.mjs

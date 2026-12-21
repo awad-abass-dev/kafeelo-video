@@ -13,11 +13,12 @@
 // قاعدة خصوصية: المستودع ده عام، فممنوع أي نص عميل في اللوجز أو في ملف جوّه المستودع.
 // اللي بنطبعه في الآخر: معرّف الوظيفة واللينك والحالة بس.
 
-// المفتاح: نفس مفتاح عامل الفيديو (VIDEO_WORKER_KEY موجود في المستودع ده أصلاً)، فمش محتاجين
-// سر جديد ولا مفتاح جديد على السيرفر — السيرفر بيتحقق منه بـya_video_keycheck زي الفيديو.
+// المفتاح: SITE_HOOK_KEY — نفس المفتاح اللي مسارات الفيديو بتتحقق بيه (ya_video_keycheck)،
+// فمش محتاجين سر جديد ولا مفتاح جديد على السيرفر. مش VIDEO_WORKER_KEY: ده مفتاح مسار التسليم
+// في الفيديو، والسيرفر رفضه في أول تشغيل (2026-12-21، run 50898502405 → next:unauthorized).
 const DEFAULTS = {
   site: process.env.SITE_URL || 'https://kafeelo.ranfo.store',
-  key: process.env.BUILD_HOOK_KEY || process.env.VIDEO_WORKER_KEY || '',
+  key: process.env.BUILD_HOOK_KEY || process.env.SITE_HOOK_KEY || '',
 };
 
 const post = async (fetchImpl, site, key, op, body) => {
