@@ -264,5 +264,44 @@ const pageStub = (b) => ({ ok: true, name: b.name, bytes: 900, html: '<html data
   ok(seen && seen.base === 'http://stub', 'the check resolves relative urls against the site', JSON.stringify(seen));
 }
 
+// 17) تسليم من غير مراجعة: تنبيه إداري لازم يطلع، والوظيفة بتتسلّم.
+{
+  const lines = [];
+  const { f, calls } = stub({
+    next: { ok: true, job },
+    plan: { ok: true, pages: [{ name: 'index.html', brief: 'a' }] },
+    page: pageStub,
+    deliver: { ok: true, url: 'https://x.test/p/9', delivery: 'sent' },
+    alert: { ok: true },
+  });
+  const review = async () => ({ defects: [], skipped: true, error: 'playwright_missing' });
+  const r = await runOnce({ site: 'http://stub', key: 'k', fetchImpl: f, log: (s) => lines.push(s), review });
+  ok(r.ok, 'an unreviewed build is still delivered', JSON.stringify(r));
+  const alerts = calls.filter((c) => c.op === 'alert');
+  ok(alerts.length === 1, 'exactly one alert for an unreviewed delivery', alerts.length);
+  ok(alerts[0].body.kind === 'unreviewed', 'the alert says it went out unreviewed', JSON.stringify(alerts[0].body.kind));
+  ok(alerts[0].body.job && alerts[0].body.job.id === job.id, 'the alert carries the job', JSON.stringify(alerts[0].body.job && alerts[0].body.job.id));
+  ok(lines.some((l) => l.startsWith('alert unreviewed')), 'the alert is a log line as well', lines.join(' | '));
+  ok(lines.some((l) => l.includes('sent')), 'the log says the alert reached the site', lines.join(' | '));
+}
+
+// 18) وقفة بعد ٣ دورات: تنبيه إداري مع الـfail.
+{
+  const { f, calls } = stub({
+    next: { ok: true, job },
+    plan: { ok: true, pages: [{ name: 'index.html', brief: 'a' }] },
+    page: pageStub,
+    deliver: { ok: true, url: 'https://x.test/p/10', delivery: 'sent' },
+    fail: { ok: true },
+    alert: { ok: true },
+  });
+  const review = async () => ({ defects: [{ id: 'dead_control', page: 'index.html', detail: 'The button does nothing.' }], skipped: false });
+  const r = await runOnce({ site: 'http://stub', key: 'k', fetchImpl: f, log: () => {}, review });
+  ok(!r.ok, 'a job that never passes review fails', JSON.stringify(r));
+  const alerts = calls.filter((c) => c.op === 'alert');
+  ok(alerts.length === 1 && alerts[0].body.kind === 'defects_exhausted', 'one alert, marked as defects exhausted', JSON.stringify(alerts.map((a) => a.body.kind)));
+  ok(calls.filter((c) => c.op === 'fail').length === 1, 'fail is still reported once', '');
+}
+
 if (bad) { console.log('build-worker: ' + bad + ' failed'); process.exit(1); }
 console.log('build-worker: all good');

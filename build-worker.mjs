@@ -23,6 +23,7 @@
 // اللي بنطبعه: معرّف الوظيفة واللينك والحالة وعدّاد العيوب وأنواعها وأسماء صفحات لاتينية بس.
 // أي اسم صفحة فيه حروف غير لاتينية بيتحوّل لعدّاد، لأن الاسم ممكن يكون جاي من كلام العميل.
 
+import { appendFileSync } from 'node:fs';
 import { reviewPages, MAX_DEFECTS, MAX_DETAIL } from './check-page.mjs';
 
 // المفتاح: SITE_HOOK_KEY — نفس المفتاح اللي مسارات الفيديو بتتحقق بيه (ya_video_keycheck)،
@@ -90,8 +91,7 @@ const buildOne = async (f, S, K, job, page, names, say, id, defects) => {
 };
 
 // وظيفة واحدة. بترجع { ran, ok, id, url, delivery, error } — من غير أي نص عميل.
-export async function runOnce({ site, key, fetchImpl, log, review } = {}) {
-  const S = (site || DEFAULTS.site).replace(/\/+$/, '');
+export async function runOnce({ site, key, fetchImpl, log, review } = {}) {  const S = (site || DEFAULTS.site).replace(/\/+$/, '');
   const K = key || DEFAULTS.key;
   const f = fetchImpl || fetch;
   const say = log || ((...a) => console.log(...a));
@@ -105,6 +105,23 @@ export async function runOnce({ site, key, fetchImpl, log, review } = {}) {
 
   const id = String(job.id);
   const transientOf = (e) => /transient|missing_pages|429|503|timeout|too_small|empty/i.test(String(e || ''));
+
+  // تنبيه إداري: حاجة حصلت ومسؤول لازم يشوفها، مش العميل. بيطلع في مكانين:
+  //   ١. سطر في اللوج + تحذير في واجهة Actions + سطر في ملخص التشغيل (GITHUB_STEP_SUMMARY)
+  //   ٢. نداء alert على السيرفر لما المسار ده يبقى موجود، عشان يظهر في لوحة الإدارة والمراقبة
+  // النداء ده عمره ما بيفشّل الوظيفة: التسليم بيبقى حصل خلاص.
+  const raise = async (kind, detail) => {
+    const line = 'alert ' + kind + ' ' + id + ' ' + clean(detail, 100);
+    say(line);
+    try {
+      if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, '- ' + line + '\n');
+    } catch (e) { /* الملخص مش شرط */ }
+    if (process.env.GITHUB_ACTIONS) console.log('::warning::' + line);
+    const r = await post(f, S, K, 'alert', { job, kind, reason: clean(detail, 200) }).catch(() => ({ ok: false }));
+    if (r && r.ok) say('alert ' + kind + ' ' + id + ' sent');
+    return !!(r && r.ok);
+  };
+  let unreviewed = '';
   try {
     const plan = await post(f, S, K, 'plan', { job });
     if (!plan.ok) throw new Error('plan:' + String(plan.error || 'failed'));
@@ -158,8 +175,10 @@ export async function runOnce({ site, key, fetchImpl, log, review } = {}) {
         rv = { defects: [], skipped: true, error: clean((e && e.message) || e, 120) };
       }
       const local = Array.isArray(rv && rv.defects) ? rv.defects : [];
-      if (rv && rv.skipped) say('check ' + id + ' cycle=' + cycle + ' skipped ' + clean(rv.error || '', 60));
-      else if (local.length) say('check ' + id + ' cycle=' + cycle + ' defects=' + local.length + ' ids=' + idsOf(local));
+      if (rv && rv.skipped) {
+        unreviewed = clean(rv.error || 'skipped', 80);
+        say('check ' + id + ' cycle=' + cycle + ' skipped ' + unreviewed);
+      } else if (local.length) say('check ' + id + ' cycle=' + cycle + ' defects=' + local.length + ' ids=' + idsOf(local));
       else say('check ' + id + ' cycle=' + cycle + ' clean pages=' + pages.length);
 
       if (local.length) {
@@ -172,6 +191,8 @@ export async function runOnce({ site, key, fetchImpl, log, review } = {}) {
 
       if (d.ok && d.url) {
         say('delivered ' + id + ' ' + String(d.url) + ' ' + String(d.delivery || '') + ' pages=' + pages.length);
+        // تسليم من غير مراجعة: العميل شاف لينك، واحنا لازم نشوف إن المراجعة ما اشتغلتش.
+        if (unreviewed) await raise('unreviewed', 'delivered without a browser check: ' + unreviewed);
         return { ran: true, ok: true, id, url: String(d.url), delivery: String(d.delivery || '') };
       }
 
@@ -205,6 +226,8 @@ export async function runOnce({ site, key, fetchImpl, log, review } = {}) {
     const transient = transientOf(reason);
     say('failed ' + id + ' ' + reason + ' transient=' + transient);
     const fr = await post(f, S, K, 'fail', { job, reason, transient }).catch(() => ({ ok: false }));
+    // وظيفة وقفت بعد الدورات: عميل مستني موقع، فلازم تظهر للمراقبة مش في اللوج بس.
+    if (/^check:/.test(reason)) await raise('defects_exhausted', reason);
     return { ran: true, ok: false, id, error: reason, transient, reported: !!(fr && fr.ok) };
   }
 }
