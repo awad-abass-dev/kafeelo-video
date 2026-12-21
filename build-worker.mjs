@@ -13,9 +13,11 @@
 // قاعدة خصوصية: المستودع ده عام، فممنوع أي نص عميل في اللوجز أو في ملف جوّه المستودع.
 // اللي بنطبعه في الآخر: معرّف الوظيفة واللينك والحالة بس.
 
+// المفتاح: نفس مفتاح عامل الفيديو (VIDEO_WORKER_KEY موجود في المستودع ده أصلاً)، فمش محتاجين
+// سر جديد ولا مفتاح جديد على السيرفر — السيرفر بيتحقق منه بـya_video_keycheck زي الفيديو.
 const DEFAULTS = {
   site: process.env.SITE_URL || 'https://kafeelo.ranfo.store',
-  key: process.env.BUILD_HOOK_KEY || '',
+  key: process.env.BUILD_HOOK_KEY || process.env.VIDEO_WORKER_KEY || '',
 };
 
 const post = async (fetchImpl, site, key, op, body) => {
