@@ -19,6 +19,11 @@ permissions:
 concurrency:
   group: build-worker
   cancel-in-progress: false
+  queue: max
+  # 2026-12-25: الشغل كان بيتلغي وهو في الطابور. السبب مش حد بينادي cancel: جيتهاب بيخلي
+  # مساحة انتظار واحدة لكل مجموعة، وكل تشغيل جديد بيشيل اللي مستني (default queue: single)،
+  # حتى مع cancel-in-progress: false. queue: max بتخلي ١٠٠ تشغيل يستنوا بدل ما يتشالوا،
+  # والشغل يفضل واحد في المرة.
 jobs:
   build:
     runs-on: ubuntu-latest
