@@ -23,6 +23,7 @@ const clean = `<!doctype html><html dir="rtl" lang="ar"><head><meta charset="utf
 <div id="top"></div>
 <form action="checkout.html"><button type="submit">اشتري الآن</button></form>
 <a href="login.html">سجل الآن</a>
+<button data-cart-add data-cart-id="1" data-cart-name="تيشيرت" data-cart-price="250">إضافة للسلة</button>
 </body></html>`;
 
 const run = async () => {
@@ -46,6 +47,11 @@ const run = async () => {
 
   // «سجل الآن» جملة مشروعة على صفحة تسجيل، مش نص داخلي.
   ok(!cleanOut.defects.some((d) => d.id === 'internal_text'), 'a login call to action is not internal text', JSON.stringify(cleanOut.defects));
+
+  // 2026-12-25: زرار السلة بيتربط بسكريبت الموقع وقت النشر، فمش عيب. زرار فاضي عادي يفضل عيب.
+  ok(!cleanOut.defects.some((d) => d.id === 'dead_control'), 'an add-to-cart button is live, not a dead control', JSON.stringify(cleanOut.defects));
+  const bare = await reviewPages([{ name: 'index.html', html: clean.replace(' data-cart-add', '') }]);
+  ok(bare.defects.some((d) => d.id === 'dead_control'), 'the same button without data-cart-add is still a defect', JSON.stringify(bare.defects.map((d) => d.id)));
 };
 
 try {

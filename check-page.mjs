@@ -142,7 +142,11 @@ const reviewOne = async (browser, opts) => {
       document.querySelectorAll('button').forEach((b) => {
         const type = String(b.getAttribute('type') || '').toLowerCase();
         const inForm = !!b.closest('form');
-        const live = b.hasAttribute('onclick') || !!b.closest('a') || (inForm && type !== 'button');
+        // زرار السلة: الموقع بيركّب سكريبت السلة وقت النشر وبيربط data-cart-add، فمش ميت.
+        // الدليل (2026-12-25): على صفحة منشورة، الضغط على «إضافة للسلة» غيّر العدّاد من 0 لـ1،
+        // ونفس الصفحة بعد النشر بتطلع dead_control لو حسبناها ميتة.
+        const cart = b.hasAttribute('data-cart-add');
+        const live = b.hasAttribute('onclick') || !!b.closest('a') || (inForm && type !== 'button') || cart;
         if (!live) push('button', b.textContent, '');
       });
       const vw = window.innerWidth;
