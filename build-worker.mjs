@@ -19,6 +19,10 @@
 // التسليم بيرد كمان {ok:false, error:"missing_pages:a.html,b.html"}: صفحة بتشاور على صفحة مش موجودة،
 // فبناها وبعت تاني.
 //
+// 2026-12-25: الموقع بقى بيرفض التسليم لو مفيش صفحة تواصل (missing_pages:contact.html)، وبيرفض
+// بيانات تواصل مخترعة (check:[{id:"invented_contact"}]). فصفحة contact.html بتتبني من الأول مع الخطة
+// بدل ما تكتشف متأخر وتاكل دورة، وعيب invented_contact بيتبعت للمولّد كتعليم ثابت مش كاسم عيب.
+//
 // قاعدة خصوصية: المستودع ده عام، فممنوع أي نص عميل في اللوجز أو في ملف جوّه المستودع.
 // اللي بنطبعه: معرّف الوظيفة واللينك والحالة وعدّاد العيوب وأنواعها وأسماء صفحات لاتينية بس.
 // أي اسم صفحة فيه حروف غير لاتينية بيتحوّل لعدّاد، لأن الاسم ممكن يكون جاي من كلام العميل.
@@ -37,6 +41,15 @@ const DEFAULTS = {
 // سقف واقي بس: تشغيل واحد مايعلّقش على متجر بثلاثين صفحة. الخطة العادية ٣-٦ صفحات.
 const MAX_PAGES = 12;
 const MAX_CYCLES = 3;
+
+// 2026-12-25: الموقع بيرفض التسليم لو مفيش صفحة تواصل (missing_pages:contact.html)، ولو استنينا
+// لحد التسليم بتاكل دورة من الثلاثة. فبنتها من الأول مع باقي الصفحات.
+const CONTACT_PAGE = 'contact.html';
+
+// عيب invented_contact: المولّد بيحط رقم/إيميل/عنوان من دمّه، والموقع بيرفض. الجملة دي بتتبعت
+// مع إعادة البناء عشان تبقى تعليم واضح للمولّد، مش مجرد اسم عيب.
+const INVENTED_CONTACT_NOTE =
+  'ممنوع أي رقم تليفون أو إيميل أو عنوان مخترع: استخدم بيانات التواصل اللي في البريف بس، ولو مفيش بيانات سيب الصفحة من غير بيانات تواصل.';
 
 const post = async (fetchImpl, site, key, op, body) => {
   const r = await fetchImpl(site.replace(/\/+$/, '') + '/api/build/' + op, {
@@ -131,6 +144,9 @@ export async function runOnce({ site, key, fetchImpl, log, review } = {}) {  con
     if (!planned.length) throw new Error('plan:no_pages');
     if (planned.length > MAX_PAGES) say('plan ' + id + ' capped at ' + MAX_PAGES + ' pages');
 
+    // صفحة التواصل جزء من القايمة اللي كل صفحة بتتبني وهي شايفاها، عشان اللينكات تطلع عليها.
+    const allNames = plannedNames.includes(CONTACT_PAGE) ? plannedNames.slice() : plannedNames.concat(CONTACT_PAGE);
+
     const order = [];
     const briefs = new Map();
     const built = new Map();
@@ -139,21 +155,31 @@ export async function runOnce({ site, key, fetchImpl, log, review } = {}) {  con
       if (!name) throw new Error('plan:page_without_name');
       order.push(name);
       briefs.set(name, String((p && p.brief) || ''));
-      built.set(name, (await buildOne(f, S, K, job, { name, brief: briefs.get(name) }, plannedNames, say, id)).html);
+      built.set(name, (await buildOne(f, S, K, job, { name, brief: briefs.get(name) }, allNames, say, id)).html);
+    }
+    if (!order.includes(CONTACT_PAGE) && order.length < MAX_PAGES) {
+      order.push(CONTACT_PAGE);
+      briefs.set(CONTACT_PAGE, '');
+      say('plan ' + id + ' added=' + CONTACT_PAGE);
+      built.set(CONTACT_PAGE, (await buildOne(f, S, K, job, { name: CONTACT_PAGE, brief: '' }, allNames, say, id)).html);
     }
 
     // إصلاح صفحة أو أكتر بالعيوب اللي اتشافت. بيرجع عدد الصفحات اللي اتبعتت للمولّد تاني.
     const repair = async (list) => {
       const byPage = new Map();
+      const invented = new Set();
       for (const d of list) {
         if (!d || !d.page) continue;
         const name = String(d.page);
         if (!byPage.has(name)) byPage.set(name, []);
+        if (String((d && d.id) || '') === 'invented_contact') invented.add(name);
         const arr = byPage.get(name);
         const text = clean(d.detail || d.id || '', MAX_DETAIL);
         if (text && arr.length < MAX_DEFECTS && !arr.includes(text)) arr.push(text);
       }
-      for (const [name, details] of byPage) {
+      for (const [name, first] of byPage) {
+        // العيب invented_contact بيتقال للمولّد كتعليم واضح، مش كاسم عيب بس.
+        const details = invented.has(name) ? [INVENTED_CONTACT_NOTE].concat(first.filter((t) => t !== INVENTED_CONTACT_NOTE)).slice(0, MAX_DEFECTS) : first;
         if (!order.includes(name)) {
           order.push(name);
           briefs.set(name, '');

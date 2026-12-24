@@ -95,9 +95,9 @@ const pageStub = (b) => ({ ok: true, name: b.name, bytes: 900, html: '<html data
   });
   const r = await runOnce({ site: 'http://stub', key: 'k', fetchImpl: f, log: () => {}, review: cleanReview });
   ok(r.ok && r.url === 'https://x.test/p/1', 'missing_pages is built and delivered again', JSON.stringify(r));
-  ok(calls.map((c) => c.op).join(',') === 'next,plan,page,deliver,page,deliver', 'the second round builds then delivers', calls.map((c) => c.op).join(','));
+  ok(calls.map((c) => c.op).join(',') === 'next,plan,page,page,deliver,page,deliver', 'the second round builds then delivers', calls.map((c) => c.op).join(','));
   const sent = calls[calls.length - 1].body.pages.map((p) => p.name).join(',');
-  ok(sent === 'index.html,products.html', 'the second deliver carries the planned page then the missing one', sent);
+  ok(sent === 'index.html,contact.html,products.html', 'the second deliver carries the planned pages, the contact page, then the missing one', sent);
 }
 
 // 7) missing_pages اللي مابيتحلّش: بيقف على طول، fail مرة واحدة، transient.
@@ -112,7 +112,7 @@ const pageStub = (b) => ({ ok: true, name: b.name, bytes: 900, html: '<html data
   const r = await runOnce({ site: 'http://stub', key: 'k', fetchImpl: f, log: () => {}, review: cleanReview });
   ok(!r.ok && r.transient === true, 'an unresolved missing_pages is transient', JSON.stringify(r));
   ok(calls.filter((c) => c.op === 'deliver').length === 2, 'it builds the missing page once, re-delivers once, then stops', calls.filter((c) => c.op === 'deliver').length);
-  ok(calls.filter((c) => c.op === 'page').length === 2, 'the missing page is built exactly once, not in a loop', calls.filter((c) => c.op === 'page').length);
+  ok(calls.filter((c) => c.op === 'page' && c.body.name === 'products.html').length === 1, 'the missing page is built exactly once, not in a loop', calls.filter((c) => c.op === 'page').map((c) => c.body.name).join(','));
   ok(calls.filter((c) => c.op === 'fail').length === 1, 'fail once when the missing page does not clear', '');
 }
 
@@ -169,8 +169,8 @@ const pageStub = (b) => ({ ok: true, name: b.name, bytes: 900, html: '<html data
   const r = await runOnce({ site: 'http://stub', key: 'k', fetchImpl: f, log: () => {}, review });
   ok(r.ok, 'a defect is fixed and then delivered', JSON.stringify(r));
   const pageCalls = calls.filter((c) => c.op === 'page');
-  ok(pageCalls.length === 3, 'the defective page is built again once', pageCalls.length);
-  const fixed = pageCalls[2].body;
+  ok(pageCalls.length === 4, 'the planned pages, the contact page, then the defective page again', pageCalls.map((c) => c.body.name).join(','));
+  const fixed = pageCalls[pageCalls.length - 1].body;
   ok(fixed.name === 'products.html', 'the page that gets rebuilt is the one with the defect', fixed.name);
   ok(Array.isArray(fixed.defects) && fixed.defects.length === 1 && fixed.defects[0] === 'Image 2 did not load.', 'the defect text goes to the generator', JSON.stringify(fixed.defects));
   ok(calls.filter((c) => c.op === 'deliver').length === 1, 'delivery happens after the second look', '');
@@ -192,7 +192,7 @@ const pageStub = (b) => ({ ok: true, name: b.name, bytes: 900, html: '<html data
   ok(!r.ok && r.transient === false, 'defects that never clear are not transient', JSON.stringify(r));
   ok(String(r.error).startsWith('check:defects_after_3_cycles'), 'the reason names the cap', r.error);
   ok(calls.filter((c) => c.op === 'deliver').length === 0, 'a page that keeps failing review is never delivered', '');
-  ok(calls.filter((c) => c.op === 'page').length === 3, 'three cycles means three builds of that page', calls.filter((c) => c.op === 'page').length);
+  ok(calls.filter((c) => c.op === 'page' && c.body.name === 'index.html').length === 3, 'three cycles means three builds of that page', calls.filter((c) => c.op === 'page').map((c) => c.body.name).join(','));
   ok(calls.filter((c) => c.op === 'fail').length === 1, 'fail exactly once', '');
 }
 
@@ -210,8 +210,8 @@ const pageStub = (b) => ({ ok: true, name: b.name, bytes: 900, html: '<html data
   const r = await runOnce({ site: 'http://stub', key: 'k', fetchImpl: f, log: () => {}, review: cleanReview });
   ok(r.ok && r.url === 'https://x.test/p/5', 'the site check is answered and delivered', JSON.stringify(r));
   const pageCalls = calls.filter((c) => c.op === 'page');
-  ok(pageCalls.length === 3, 'only the named page is rebuilt', pageCalls.length);
-  ok(pageCalls[2].body.name === 'products.html' && pageCalls[2].body.defects[0] === 'The product image is broken.', 'the site detail is passed to the generator', JSON.stringify(pageCalls[2].body));
+  ok(pageCalls.length === 4, 'only the named page is rebuilt', pageCalls.map((c) => c.body.name).join(','));
+  ok(pageCalls[3].body.name === 'products.html' && pageCalls[3].body.defects[0] === 'The product image is broken.', 'the site detail is passed to the generator', JSON.stringify(pageCalls[3].body));
   ok(calls.filter((c) => c.op === 'deliver').length === 2, 'delivery is retried once after the fix', '');
 }
 
@@ -244,7 +244,7 @@ const pageStub = (b) => ({ ok: true, name: b.name, bytes: 900, html: '<html data
   const review = async () => { looked++; return looked === 1 ? { defects: many, skipped: false } : { defects: [], skipped: false }; };
   const r = await runOnce({ site: 'http://stub', key: 'k', fetchImpl: f, log: () => {}, review });
   ok(r.ok, 'many defects are capped and then delivered', JSON.stringify(r));
-  const sent = calls.filter((c) => c.op === 'page')[1].body.defects;
+  const sent = calls.filter((c) => c.op === 'page').pop().body.defects;
   ok(sent.length === 6, 'at most six defects go to the generator', sent.length);
   ok(sent.every((d) => d.length <= 200), 'every defect is 200 chars or less', Math.max(...sent.map((d) => d.length)));
 }
@@ -260,7 +260,7 @@ const pageStub = (b) => ({ ok: true, name: b.name, bytes: 900, html: '<html data
   });
   const review = async (pages, opts) => { seen = { names: pages.map((p) => p.name), base: opts && opts.baseUrl }; return { defects: [], skipped: false }; };
   await runOnce({ site: 'http://stub', key: 'k', fetchImpl: f, log: () => {}, review });
-  ok(seen && seen.names.join(',') === 'index.html,about.html', 'the check sees every page in plan order', JSON.stringify(seen));
+  ok(seen && seen.names.join(',') === 'index.html,about.html,contact.html', 'the check sees every page in plan order', JSON.stringify(seen));
   ok(seen && seen.base === 'http://stub', 'the check resolves relative urls against the site', JSON.stringify(seen));
 }
 
@@ -301,6 +301,55 @@ const pageStub = (b) => ({ ok: true, name: b.name, bytes: 900, html: '<html data
   const alerts = calls.filter((c) => c.op === 'alert');
   ok(alerts.length === 1 && alerts[0].body.kind === 'defects_exhausted', 'one alert, marked as defects exhausted', JSON.stringify(alerts.map((a) => a.body.kind)));
   ok(calls.filter((c) => c.op === 'fail').length === 1, 'fail is still reported once', '');
+}
+
+// 19) invented_contact: التعليم الثابت بيروح للمولّد قبل اسم العيب، مرة واحدة.
+{
+  let n = 0;
+  const { f, calls } = stub({
+    next: { ok: true, job },
+    plan: { ok: true, pages: [{ name: 'index.html', brief: 'a' }, { name: 'cart.html', brief: 'b' }] },
+    page: pageStub,
+    deliver: () => (++n === 1
+      ? { ok: false, error: 'check_failed', check: [{ id: 'invented_contact', page: 'cart.html', detail: 'Remove the invented phone number.' }] }
+      : { ok: true, url: 'https://x.test/p/11', delivery: 'sent' }),
+  });
+  const r = await runOnce({ site: 'http://stub', key: 'k', fetchImpl: f, log: () => {}, review: cleanReview });
+  ok(r.ok, 'an invented_contact round still delivers', JSON.stringify(r));
+  const last = calls.filter((c) => c.op === 'page').pop().body;
+  ok(last.name === 'cart.html', 'the flagged page is the one rebuilt', last.name);
+  ok(Array.isArray(last.defects) && /ممنوع/.test(last.defects[0]), 'the standing instruction goes first', JSON.stringify(last.defects));
+  ok(last.defects.length === 2 && last.defects[1] === 'Remove the invented phone number.', 'the site detail is kept after it', JSON.stringify(last.defects));
+  ok(last.defects[0].length <= 200, 'the instruction fits the generator limit', last.defects[0].length);
+}
+
+// 20) صفحة التواصل بتتضاف مرة واحدة، ولو الخطة فيها هي مش بتتكرر.
+{
+  const lines = [];
+  const { f, calls } = stub({
+    next: { ok: true, job },
+    plan: { ok: true, pages: [{ name: 'index.html', brief: 'a' }, { name: 'contact.html', brief: 'c' }] },
+    page: pageStub,
+    deliver: { ok: true, url: 'https://x.test/p/12', delivery: 'sent' },
+  });
+  const r = await runOnce({ site: 'http://stub', key: 'k', fetchImpl: f, log: (s) => lines.push(s), review: cleanReview });
+  ok(r.ok, 'a plan that already has contact.html delivers', JSON.stringify(r));
+  ok(calls.filter((c) => c.body && c.body.name === 'contact.html').length === 1, 'contact.html is built exactly once', calls.filter((c) => c.op === 'page').map((c) => c.body.name).join(','));
+  ok(!lines.some((l) => l.includes('added=')), 'nothing is added when the plan already has it', lines.join(' | '));
+}
+{
+  const lines = [];
+  const { f, calls } = stub({
+    next: { ok: true, job },
+    plan: { ok: true, pages: [{ name: 'index.html', brief: 'a' }] },
+    page: pageStub,
+    deliver: { ok: true, url: 'https://x.test/p/13', delivery: 'sent' },
+  });
+  const r = await runOnce({ site: 'http://stub', key: 'k', fetchImpl: f, log: (s) => lines.push(s), review: cleanReview });
+  ok(r.ok, 'a one-page plan still delivers', JSON.stringify(r));
+  ok(lines.some((l) => l.includes('added=contact.html')), 'the log says the contact page was added', lines.join(' | '));
+  const names = calls.find((c) => c.op === 'page' && c.body.name === 'index.html').body.names;
+  ok(Array.isArray(names) && names.includes('contact.html'), 'index.html is built knowing contact.html exists', JSON.stringify(names));
 }
 
 if (bad) { console.log('build-worker: ' + bad + ' failed'); process.exit(1); }
