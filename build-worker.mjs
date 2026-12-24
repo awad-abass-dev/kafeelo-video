@@ -90,11 +90,25 @@ const missingFrom = (err) => {
   return m[1].split(',').map((s) => s.trim()).filter(Boolean);
 };
 
+// 2026-12-25: قواعد ثابتة بتتبعت مع بريف كل صفحة للمولّد. دي حاجات شافها العين في الصفحات المنشورة
+// ومش من شغل الفحص: شكل السعر، وزحمة الهيدر على 390، ولينك صفحة التواصل اللي محدش بيوصله.
+const BRIEF_RULES = [
+  'كل الأسعار في الصفحة بنفس الشكل بالظبط: 1,200 ج.م — فاصلة آلاف وكلمة ج.م بس. ممنوع «جنيه مصري» أو أقواس أو أي شكل تاني.',
+  'الهيدر على موبايل 390 بكسل: اسم المتجر في سطر واحد مع قص (white-space: nowrap; overflow: hidden; text-overflow: ellipsis)، ولينكات الناف أفقية مرتبة، وصندوق السلة على الطرف (margin-inline-start: auto).',
+];
+const CONTACT_LINK_RULE = 'حط لينك لصفحة التواصل في الناف بار أو الفوتر بيوصل على contact.html.';
+
+const briefFor = (name, brief) =>
+  [String(brief || ''), ...BRIEF_RULES, ...(String(name) === CONTACT_PAGE ? [] : [CONTACT_LINK_RULE])]
+    .map((s) => String(s || '').trim())
+    .filter(Boolean)
+    .join('\n');
+
 // صفحة واحدة من المولّد. defects: جُمل قصيرة اتشافت في المتصفح، المولّد بيتقاله يصلّحها حرفياً.
 const buildOne = async (f, S, K, job, page, names, say, id, defects) => {
   const name = String((page && page.name) || '').trim();
   if (!name) throw new Error('plan:page_without_name');
-  const body = { job, name, brief: String((page && page.brief) || ''), names };
+  const body = { job, name, brief: briefFor(name, page && page.brief), names };
   const list = (defects || []).map((d) => clean(d, MAX_DETAIL)).filter(Boolean).slice(0, MAX_DEFECTS);
   if (list.length) body.defects = list;
   const one = await post(f, S, K, 'page', body);

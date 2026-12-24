@@ -352,5 +352,24 @@ const pageStub = (b) => ({ ok: true, name: b.name, bytes: 900, html: '<html data
   ok(Array.isArray(names) && names.includes('contact.html'), 'index.html is built knowing contact.html exists', JSON.stringify(names));
 }
 
+// 21) قواعد البريف الثابتة: شكل السعر ولينك صفحة التواصل في كل صفحة، ما عدا صفحة التواصل نفسها.
+{
+  const { f, calls } = stub({
+    next: { ok: true, job },
+    plan: { ok: true, pages: [{ name: 'index.html', brief: 'متجر تيشيرتات' }] },
+    page: pageStub,
+    deliver: { ok: true, url: 'https://x.test/p/14', delivery: 'sent' },
+  });
+  const r = await runOnce({ site: 'http://stub', key: 'k', fetchImpl: f, log: () => {}, review: cleanReview });
+  ok(r.ok, 'a job with the standing brief rules delivers', JSON.stringify(r));
+  const idx = calls.find((c) => c.op === 'page' && c.body.name === 'index.html').body;
+  ok(idx.brief.includes('متجر تيشيرتات'), 'the plan brief is kept', idx.brief.slice(0, 40));
+  ok(idx.brief.includes('1,200 ج.م'), 'the price format rule goes with every page', idx.brief.slice(-160));
+  ok(idx.brief.includes('contact.html'), 'the contact link rule goes with a nav page', idx.brief.slice(-160));
+  const contact = calls.find((c) => c.op === 'page' && c.body.name === 'contact.html').body;
+  ok(contact.brief.includes('1,200 ج.م'), 'the contact page still gets the price rule', contact.brief.slice(-160));
+  ok(!contact.brief.includes('حط لينك لصفحة التواصل'), 'the contact page does not link to itself', contact.brief.slice(-160));
+}
+
 if (bad) { console.log('build-worker: ' + bad + ' failed'); process.exit(1); }
 console.log('build-worker: all good');
