@@ -364,10 +364,10 @@ const pageStub = (b) => ({ ok: true, name: b.name, bytes: 900, html: '<html data
   ok(r.ok, 'a job with the standing brief rules delivers', JSON.stringify(r));
   const idx = calls.find((c) => c.op === 'page' && c.body.name === 'index.html').body;
   ok(idx.brief.includes('متجر تيشيرتات'), 'the plan brief is kept', idx.brief.slice(0, 40));
-  ok(idx.brief.includes('1,200 ج.م'), 'the price format rule goes with every page', idx.brief.slice(-160));
+  ok(idx.brief.includes('2,500 ج.م'), 'the price format rule goes with every page', idx.brief.slice(-160));
   ok(idx.brief.includes('contact.html'), 'the contact link rule goes with a nav page', idx.brief.slice(-160));
   const contact = calls.find((c) => c.op === 'page' && c.body.name === 'contact.html').body;
-  ok(contact.brief.includes('1,200 ج.م'), 'the contact page still gets the price rule', contact.brief.slice(-160));
+  ok(contact.brief.includes('2,500 ج.م'), 'the contact page still gets the price rule', contact.brief.slice(-160));
   ok(!contact.brief.includes('حط لينك لصفحة التواصل'), 'the contact page does not link to itself', contact.brief.slice(-160));
 }
 
