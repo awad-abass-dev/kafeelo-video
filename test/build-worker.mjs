@@ -190,9 +190,9 @@ const pageStub = (b) => ({ ok: true, name: b.name, bytes: 900, html: '<html data
   const review = async () => ({ defects: [{ id: 'overflow_phone', page: 'index.html', detail: 'The page scrolls sideways on a 390px phone.' }], skipped: false });
   const r = await runOnce({ site: 'http://stub', key: 'k', fetchImpl: f, log: () => {}, review });
   ok(!r.ok && r.transient === false, 'defects that never clear are not transient', JSON.stringify(r));
-  ok(String(r.error).startsWith('check:defects_after_3_cycles'), 'the reason names the cap', r.error);
+  ok(String(r.error).startsWith('check:defects_after_4_cycles'), 'the reason names the cap', r.error);
   ok(calls.filter((c) => c.op === 'deliver').length === 0, 'a page that keeps failing review is never delivered', '');
-  ok(calls.filter((c) => c.op === 'page' && c.body.name === 'index.html').length === 3, 'three cycles means three builds of that page', calls.filter((c) => c.op === 'page').map((c) => c.body.name).join(','));
+  ok(calls.filter((c) => c.op === 'page' && c.body.name === 'index.html').length === 4, 'four cycles means four builds of that page', calls.filter((c) => c.op === 'page').map((c) => c.body.name).join(','));
   ok(calls.filter((c) => c.op === 'fail').length === 1, 'fail exactly once', '');
 }
 
