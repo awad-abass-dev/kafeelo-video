@@ -364,11 +364,15 @@ const pageStub = (b) => ({ ok: true, name: b.name, bytes: 900, html: '<html data
   ok(r.ok, 'a job with the standing brief rules delivers', JSON.stringify(r));
   const idx = calls.find((c) => c.op === 'page' && c.body.name === 'index.html').body;
   ok(idx.brief.includes('متجر تيشيرتات'), 'the plan brief is kept', idx.brief.slice(0, 40));
-  ok(idx.brief.includes('2,500 ج.م'), 'the price format rule goes with every page', idx.brief.slice(-160));
-  ok(idx.brief.includes('contact.html'), 'the contact link rule goes with a nav page', idx.brief.slice(-160));
+  ok(idx.brief.includes('150 ج.م'), 'the price format rule goes with every page', idx.brief.slice(-160));
+  ok(idx.brief.startsWith('لينك صفحة التواصل'), 'the contact link rule is the first line, unmissable', idx.brief.slice(0, 60));
+  ok(idx.brief.includes('contact.html'), 'the contact link rule names the page', idx.brief.slice(0, 120));
+  ok(idx.brief.includes('السلة (0)'), 'the cart rule names the one-line shape', idx.brief.slice(0, 400));
+  ok(idx.brief.includes('ellipsis'), 'the brand rule forbids truncation', idx.brief.slice(0, 400));
+  ok(idx.brief.includes('نفس المنتجات'), 'the catalog rule is there', idx.brief.slice(0, 400));
   const contact = calls.find((c) => c.op === 'page' && c.body.name === 'contact.html').body;
-  ok(contact.brief.includes('2,500 ج.م'), 'the contact page still gets the price rule', contact.brief.slice(-160));
-  ok(!contact.brief.includes('حط لينك لصفحة التواصل'), 'the contact page does not link to itself', contact.brief.slice(-160));
+  ok(contact.brief.includes('150 ج.م'), 'the contact page still gets the price rule', contact.brief.slice(-160));
+  ok(!contact.brief.includes('لينك صفحة التواصل'), 'the contact page does not link to itself', contact.brief.slice(-160));
 }
 
 if (bad) { console.log('build-worker: ' + bad + ' failed'); process.exit(1); }
