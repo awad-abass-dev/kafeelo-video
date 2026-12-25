@@ -93,8 +93,16 @@ const missingFrom = (err) => {
 // 2026-12-25: قواعد ثابتة بتتبعت مع بريف كل صفحة للمولّد. دي حاجات شافها العين في الصفحات المنشورة
 // ومش من شغل الفحص، وكل واحدة ليها قياس على 390 بكسل: شكل السعر، الكتالوج، السلة، اسم المتجر، لينك التواصل.
 const CONTACT_LINK_RULE = 'لينك صفحة التواصل لازم يبان في الناف بار في كل صفحة (تواصل معنا) ويوصل على contact.html.';
+// 2026-12-25: التسليم كان بيرجع dead_link و image_without_source بعد ما الدورات تخلص، والمولّد
+// ما كانش بيتقاله غير لما يبقى مفيش دورة تصلّح. القواعد دي بتتبعت من الأول مع كل صفحة.
+const LINK_RULE = 'كل لينك داخلي (href) لازم يقابل صفحة موجودة فعلًا في قايمة الصفحات اللي في البريف: ممنوع تعمل صفحة مش في القايمة، وأي حاجة مش صفحة تبقى قسم في نفس الصفحة (#id).';
+const IMAGE_RULE = 'ممنوع <img> من غير src حقيقي: يا مسار كامل لصورة من البريف، يا بلاش <img> واستخدم بلوك CSS بدالها. ممنوع src="" ولا مسار متخيل زي images/placeholder.png.';
+const SELF_CHECK_RULE = 'قبل ما ترجّع الصفحة راجعها بنفسك: كل href داخلي ليه صفحة في القايمة، وكل <img> ليه src كامل، ومفيش لينك لصفحة مش موجودة.';
 const BRIEF_RULES = [
   CONTACT_LINK_RULE,
+  LINK_RULE,
+  IMAGE_RULE,
+  SELF_CHECK_RULE,
   'كل الأسعار بنفس الشكل: 150 ج.م — رقم وكلمة ج.م بس. ممنوع «جنيه مصري» وممنوع أقواس.',
   'كل الصفحات بنفس الكتالوج بالظبط: نفس المنتجات ونفس الأسعار، وماتضيفش منتج مش في الكتالوج.',
   'السلة آخر عنصر في الهيدر على الطرف، ومكتوبة في سطر واحد «السلة (0)»: الرقم بين قوسين، وممنوع ينكسر سطر أو يتغطّى على الكلمة.',
@@ -108,6 +116,34 @@ const briefFor = (name, brief) =>
     .filter(Boolean)
     .join('\n');
 
+// فحص ثابت للصفحة قبل ما تروح للمتصفح: لينك لصفحة مش في القايمة، أو <img> من غير مسار حقيقي.
+// بيرجع جُمل تتبعت للمولّد كعيوب في نفس الدورة — مش بيرفض التسليم بنفسه.
+const ABSOLUTE_OR_INLINE = /^(https?:)?\/\/|^data:/i;
+const SKIP_HREF = /^(#|mailto:|tel:|javascript:)/i;
+const staticDefects = (html, names) => {
+  const allowed = new Set((names || []).map((n) => String(n).trim().toLowerCase()).filter(Boolean));
+  const src = String(html || '');
+  const out = [];
+  const hrefs = src.match(/href\s*=\s*("[^"]*"|'[^']*')/gi) || [];
+  for (const raw of hrefs) {
+    const v = raw.slice(raw.indexOf('=') + 1).replace(/^["']|["']$/g, '').trim();
+    if (!v || SKIP_HREF.test(v) || ABSOLUTE_OR_INLINE.test(v)) continue;
+    const p = v.split('#')[0].split('?')[0].replace(/^\.?\//, '');
+    if (!/\.html?$/i.test(p)) continue;
+    if (allowed.has(p.toLowerCase()) || out.length >= MAX_DEFECTS) continue;
+    out.push('لينك لصفحة مش موجودة: كل href داخلي لازم يقابل صفحة من قايمة الصفحات.');
+  }
+  const imgs = src.match(/<img\b[^>]*>/gi) || [];
+  for (const tag of imgs) {
+    if (out.length >= MAX_DEFECTS) break;
+    const m = /\bsrc\s*=\s*("([^"]*)"|'([^']*)')/i.exec(tag);
+    const v = m ? String(m[2] != null ? m[2] : m[3]).trim() : '';
+    if (v && ABSOLUTE_OR_INLINE.test(v)) continue;
+    out.push('صورة من غير مسار حقيقي: يا src كامل لصورة من البريف، يا بلاش <img> واستخدم بلوك CSS.');
+  }
+  return out;
+};
+
 // صفحة واحدة من المولّد. defects: جُمل قصيرة اتشافت في المتصفح، المولّد بيتقاله يصلّحها حرفياً.
 const buildOne = async (f, S, K, job, page, names, say, id, defects) => {
   const name = String((page && page.name) || '').trim();
@@ -118,7 +154,16 @@ const buildOne = async (f, S, K, job, page, names, say, id, defects) => {
   const one = await post(f, S, K, 'page', body);
   if (!one.ok || !one.html) throw new Error('page:' + name + ':' + String(one.error || 'empty'));
   say('page ' + id + ' ' + safeNames([name]) + ' bytes=' + String(one.html).length + (list.length ? ' defects=' + list.length : ''));
-  return { name: String(one.name || name), html: String(one.html) };
+  let html = String(one.html);
+  // محاولة إصلاح واحدة بفحص ثابت: اللينك الميت والصورة من غير مسار بيتبلّغوا للمولّد بدري،
+  // مش بعد ما الدورات تخلص. لو لسه فيهم، الفحص بالمتصفح هو اللي بيقرر.
+  const stat = staticDefects(html, names);
+  if (stat.length) {
+    say('page ' + id + ' ' + safeNames([name]) + ' static=' + stat.length);
+    const two = await post(f, S, K, 'page', { ...body, defects: stat.concat(list).slice(0, MAX_DEFECTS) });
+    if (two.ok && two.html) html = String(two.html);
+  }
+  return { name: String(one.name || name), html };
 };
 
 // وظيفة واحدة. بترجع { ran, ok, id, url, delivery, error } — من غير أي نص عميل.

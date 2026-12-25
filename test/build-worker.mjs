@@ -375,5 +375,34 @@ const pageStub = (b) => ({ ok: true, name: b.name, bytes: 900, html: '<html data
   ok(!contact.brief.includes('لينك صفحة التواصل'), 'the contact page does not link to itself', contact.brief.slice(-160));
 }
 
+// 22) فحص ثابت قبل المتصفح: صفحة فيها لينك لصفحة مش في القايمة أو <img> من غير مسار حقيقي
+// بترجع للمولّد تاني في نفس الدورة بعيوب مكتوبة، بدل ما العيب يظهر في فحص الموقع بعد آخر دورة.
+{
+  let seen = 0;
+  const deadHtml = (b) => {
+    seen++;
+    const bad = seen === 1;
+    return { ok: true, name: b.name, bytes: 400, html: bad
+      ? '<html><a href="shipping.html">شحن</a><img src="images/x.png"><a href="#top">فوق</a><img src="https://cdn.test/a.jpg"></html>'
+      : '<html><a href="#top">فوق</a><img src="https://cdn.test/a.jpg"></html>' };
+  };
+  const { f, calls } = stub({
+    next: { ok: true, job },
+    plan: { ok: true, pages: [{ name: 'index.html', brief: 'متجر' }] },
+    page: deadHtml,
+    deliver: { ok: true, url: 'https://x.test/p/15', delivery: 'sent' },
+  });
+  const lines = [];
+  const r = await runOnce({ site: 'http://stub', key: 'k', fetchImpl: f, log: (s) => lines.push(s), review: cleanReview });
+  ok(r.ok, 'a page with a dead link still delivers after one repair', JSON.stringify(r));
+  const pages = calls.filter((c) => c.op === 'page');
+  ok(pages.length === 3, 'index, its one repair, then contact', String(pages.length));
+  const retry = pages[1];
+  ok(Array.isArray(retry.body.defects) && retry.body.defects.length === 2, 'the repair carries the two static defects', JSON.stringify(retry.body.defects || []));
+  ok(/لينك لصفحة مش موجودة/.test(retry.body.defects[0]), 'the dead link is named as a defect', retry.body.defects[0]);
+  ok(/صورة من غير مسار حقيقي/.test(retry.body.defects[1]), 'the image without a real src is named too', retry.body.defects[1]);
+  ok(lines.some((l) => / static=2$/.test(l)), 'the log says how many static defects were found', lines.filter((l) => l.includes(' static=')).join(' | '));
+}
+
 if (bad) { console.log('build-worker: ' + bad + ' failed'); process.exit(1); }
 console.log('build-worker: all good');
